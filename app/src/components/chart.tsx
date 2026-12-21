@@ -4,7 +4,7 @@ import { usd } from "@/lib/format";
 
 type Point = { t: number; p: number };
 const H = 240;
-const PAD = { top: 12, right: 72, bottom: 24, left: 4 };
+const PAD = { top: 12, right: 84, bottom: 24, left: 4 };
 
 const label = (t: number, long: boolean) =>
   new Date(t * 1000).toLocaleString("en-US", long ? { month: "short", day: "numeric" } : { hour: "2-digit", minute: "2-digit", hour12: false });
