@@ -18,12 +18,29 @@ export const config = {
   rpcUrl: str("RPC_URL", "https://api.devnet.solana.com"),
   /** The public devnet RPC allows 40 calls of one kind per 10 seconds. */
   rpcPerSecond: num("RPC_REQUESTS_PER_SECOND", 4),
+  /** Read-only: bonding curves and launchpads are looked up on mainnet, whichever cluster the rounds run on. */
+  mainnetRpcUrl: str("MAINNET_RPC_URL", "https://api.mainnet-beta.solana.com"),
+  mainnetPerSecond: num("MAINNET_REQUESTS_PER_SECOND", 4),
+  apiPort: num("API_PORT", 8787),
+  apiHost: str("API_HOST", "127.0.0.1"),
   wigPriceMint: process.env.WIG_PRICE_MINT || null,
   wigPriceSol: num("WIG_PRICE_SOL", 0),
-  maxTokens: num("MAX_TOKENS", 10),
+  /** Tokens that always have rounds: the busiest of each kind over 24 hours, plus majors. */
+  newTokens: num("NEW_TOKENS", 100),
+  establishedTokens: num("ESTABLISHED_TOKENS", 50),
+  listingSeconds: num("LISTING_SECONDS", 3600),
+  /** Tokens that were called stay tracked this long after their last call. */
+  callTrackingSeconds: num("CALL_TRACKING_HOURS", 48) * 3600,
+  /** Limits everything above together, to bound RPC and price requests. */
+  maxTracked: num("MAX_TRACKED_TOKENS", 500),
+  concurrency: num("CONCURRENT_TRANSACTIONS", 8),
   minAgeMinutes: num("MIN_AGE_MINUTES", 30),
   maxAgeDays: num("MAX_AGE_DAYS", 30),
-  minLiquiditySol: num("MIN_LIQUIDITY_SOL", 50),
+  minLiquidityUsd: num("MIN_LIQUIDITY_USD", 8000),
+  /** How often tracked tokens' liquidity is measured again. One that falls below the floor gets no new rounds. */
+  liquiditySeconds: num("LIQUIDITY_SECONDS", 300),
+  establishedLiquidityUsd: num("ESTABLISHED_MIN_LIQUIDITY_USD", 500_000),
+  establishedVolumeUsd: num("ESTABLISHED_MIN_VOLUME_USD", 250_000),
   durations: str("DURATIONS_SECONDS", "3600,14400,86400,604800,2592000").split(",").map(Number),
   twapWindow: num("TWAP_WINDOW_SECONDS", 300),
   sampleSeconds: num("SAMPLE_SECONDS", 10),
@@ -40,6 +57,18 @@ export const config = {
     leadSeconds: num("SWAP_LEAD_SECONDS", 3600),
     keep: BigInt(Math.round(num("DISTRIBUTION_KEEP_SOL", 0.05) * 1e9)),
     minimum: BigInt(Math.round(num("DISTRIBUTION_MIN_SOL", 0.05) * 1e9)),
+  },
+  /** Practice, notifications and referrals: `pnpm accounts`. */
+  accounts: {
+    port: num("ACCOUNTS_PORT", 8789),
+    host: str("ACCOUNTS_HOST", "127.0.0.1"),
+    dbPath: str("ACCOUNTS_DB_PATH", "./accounts.db"),
+    /** Where links in notifications point. */
+    site: str("SITE_URL", "https://trywig.fun").replace(/\/$/, ""),
+    /** Browsers' push services want a way to reach the sender. */
+    contact: str("PUSH_CONTACT", "https://trywig.fun"),
+    emailKey: process.env.RESEND_API_KEY || null,
+    emailFrom: process.env.EMAIL_FROM || null,
   },
   jupiterApiKey: process.env.JUPITER_API_KEY || null,
 };

@@ -1,0 +1,71 @@
+import { DatabaseSync } from "node:sqlite";
+import type { Category } from "./listing";
+import { bySlug, type Launchpad, type Verdict } from "./launchpads";
+
+export type TokenRow = {
+  mint: string; category: Category;
+  /** Null for majors, which nobody launched. */
+  launchpad: string | null; via: Verdict["via"];
+  quoteMint: string | null; quoteSymbol: string | null;
+  /** The bonding curve, while the token still trades on it. */
+  curve: string | null;
+  liquidityUsd: number | null; listed: boolean;
+};
+export type PublicToken = {
+  mint: string; category: Category; launchpad: Launchpad | null; quote_asset: { mint: string; symbol: string } | null; liquidity_usd: number | null; listed: boolean;
+};
+
+/** Where each token was launched and what it is paired with. */
+export class TokenStore {
+  private db: DatabaseSync;
+  constructor(path: string) {
+    this.db = new DatabaseSync(path);
+    this.db.exec(`PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS tokens (
+      mint TEXT PRIMARY KEY, category TEXT NOT NULL, launchpad TEXT, via TEXT NOT NULL, quote_mint TEXT, quote_asset TEXT,
+      curve TEXT, liquidity_usd REAL, listed INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS calls (mint TEXT PRIMARY KEY, last_ts INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS auto_tracked (mint TEXT PRIMARY KEY, rank INTEGER NOT NULL)`);
+  }
+  put(t: TokenRow) {
+    this.db.prepare("INSERT OR REPLACE INTO tokens VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(t.mint, t.category, t.launchpad, t.via, t.quoteMint, t.quoteSymbol, t.curve, t.liquidityUsd, t.listed ? 1 : 0);
+  }
+  all(): Map<string, TokenRow> {
+    const rows = this.db.prepare("SELECT * FROM tokens").all() as Record<string, string | number | null>[];
+    return new Map(rows.map((r) => [r.mint as string, {
+      mint: r.mint, category: r.category, launchpad: r.launchpad, via: r.via, quoteMint: r.quote_mint, quoteSymbol: r.quote_asset,
+      curve: r.curve, liquidityUsd: r.liquidity_usd, listed: r.listed === 1,
+    } as TokenRow]));
+  }
+  /** Notes a call at `ts`, unless a later one is known. */
+  called(mint: string, ts: number) {
+    this.db.prepare("INSERT INTO calls VALUES (?, ?) ON CONFLICT (mint) DO UPDATE SET last_ts = max(last_ts, excluded.last_ts)").run(mint, ts);
+  }
+  /** When each token was last called. */
+  calls(): Map<string, number> {
+    return new Map((this.db.prepare("SELECT mint, last_ts FROM calls").all() as { mint: string; last_ts: number }[]).map((r) => [r.mint, r.last_ts]));
+  }
+  /** The automatically tracked tokens, best first. Kept so a restart doesn't have to wait for the next refresh. */
+  auto(): string[] {
+    return (this.db.prepare("SELECT mint FROM auto_tracked ORDER BY rank").all() as { mint: string }[]).map((r) => r.mint);
+  }
+  setAuto(mints: string[]) {
+    this.db.exec("BEGIN; DELETE FROM auto_tracked");
+    const add = this.db.prepare("INSERT OR IGNORE INTO auto_tracked VALUES (?, ?)");
+    mints.forEach((m, i) => add.run(m, i));
+    this.db.exec("COMMIT");
+  }
+  /** Listed tokens keep the category they were listed in, so one can move from new to established. */
+  setListed(mints: string[]) {
+    this.db.exec("BEGIN; UPDATE tokens SET listed = 0");
+    const set = this.db.prepare("UPDATE tokens SET listed = 1 WHERE mint = ?");
+    for (const m of mints) set.run(m);
+    this.db.exec("COMMIT");
+  }
+}
+
+export const toPublic = (t: TokenRow): PublicToken => ({
+  mint: t.mint, category: t.category, launchpad: t.launchpad === null ? null : bySlug(t.launchpad),
+  quote_asset: t.quoteMint ? { mint: t.quoteMint, symbol: t.quoteSymbol ?? `${t.quoteMint.slice(0, 4)}…` } : null,
+  liquidity_usd: t.liquidityUsd, listed: t.listed,
+});

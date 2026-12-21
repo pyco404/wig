@@ -96,6 +96,14 @@ export class Chain {
   epochs = (ids: number[]) => this.program.account.boostEpoch.fetchMultiple(ids.map((id) => pda.epoch(id)));
   markets = (keys: PublicKey[]) => this.program.account.market.fetchMultiple(keys);
 
+  /** Builds a transaction that `payer` pays for, signed by this wallet only. */
+  async coSign(payer: PublicKey, ...ixs: TransactionInstruction[]) {
+    const { blockhash, lastValidBlockHeight } = await this.connection.getLatestBlockhash("confirmed");
+    const tx = new Transaction({ feePayer: payer, blockhash, lastValidBlockHeight }).add(...ixs);
+    tx.partialSign(this.signer);
+    return { transaction: tx.serialize({ requireAllSignatures: false }).toString("base64"), lastValidBlockHeight };
+  }
+
   async send(...ixs: TransactionInstruction[]): Promise<string> {
     const { blockhash, lastValidBlockHeight } = await this.connection.getLatestBlockhash("confirmed");
     const tx = new Transaction({ feePayer: this.signer.publicKey, blockhash, lastValidBlockHeight }).add(

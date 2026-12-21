@@ -6,14 +6,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import { createMint, createTransferInstruction, getAccount, getOrCreateAssociatedTokenAccount, mintTo, TOKEN_PROGRAM_ID } from "@solana/spl-token";
-import { Connection, Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
-import { pda, PROGRAM_ID, variant, type SideName } from "@wig/client";
+import { Connection, Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
+import { confirm, pda, PROGRAM_ID, variant, type SideName } from "@wig/client";
 import { Chain } from "../src/chain";
 import { config } from "../src/config";
 import { HoldingStore } from "../src/holdings";
 import { Keeper } from "../src/keeper";
 import { Distributor } from "../src/distributor";
 import { TestSwapper } from "../src/swap";
+import { serveApi } from "../src/api";
+import { TokenStore } from "../src/tokens";
 import { SampleStore } from "../src/twap";
 
 const keep = process.argv.includes("--keep");
@@ -67,11 +69,18 @@ await boss.send(SystemProgram.transfer({ fromPubkey: admin.publicKey, toPubkey: 
 const dealerAta = (await getOrCreateAssociatedTokenAccount(connection, admin, wigMint, admin.publicKey)).address;
 await mintTo(connection, admin, wigMint, dealerAta, admin, 100_000_000n * 1_000_000n);
 const wigToken = { mint: wigMint, tokenProgram: TOKEN_PROGRAM_ID, decimals: 6 };
+await boss.send(await boss.ix.updateConfig(admin.publicKey, { distributor: fees.publicKey }));
 const distributor = new Distributor(
   as(fees),
   new TestSwapper(connection, fees, admin, wigToken, async () => BigInt((await boss.config()).wigPrice.toString())),
   wigToken, { chunks: 3, keep: SOL / 20n, minimum: SOL / 100n, leadSeconds: 0 },
 );
+
+// Made up, to show both launchpads and a quote asset that isn't SOL.
+const tokens = new TokenStore(join(dir, "samples.db"));
+tokens.put({ mint: token, category: "new", launchpad: "pumpfun", via: "program", quoteMint: "So11111111111111111111111111111111111111112", quoteSymbol: "SOL", curve: null, liquidityUsd: 2_000_000, listed: true });
+tokens.put({ mint: lonely, category: "established", launchpad: "stonkfun", via: "program", quoteMint: "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh", quoteSymbol: "NVDAx", curve: null, liquidityUsd: 60_000, listed: true });
+if (keep) tokens.put({ mint: "So11111111111111111111111111111111111111112", category: "majors", launchpad: null, via: "none", quoteMint: null, quoteSymbol: null, curve: null, liquidityUsd: null, listed: true });
 
 const durations = keep ? [15, 3600, 14400, 86400, 604800, 2592000] : [15];
 const born = Date.now();
@@ -81,15 +90,26 @@ const keeper = new Keeper(
   keeperChain,
   new SampleStore(join(dir, "samples.db")),
   new HoldingStore(join(dir, "samples.db")),
-  // Rises steadily, so Up always wins.
-  async (mints) => ({
-    solUsd: 100, rejected: [],
-    agreed: new Map(mints.map((m) => [m, 0.001 * (1 + (Date.now() - born) / 1e6)])),
-  }),
-  { ...config, durations, twapWindow: 6, sampleSeconds: 1, holdWindow: 12, snapshotSeconds: 2, wigPriceMint: null, wigPriceSol: 0.000001 },
-  [token, lonely],
+  {
+    // Rises steadily, so Up always wins.
+    prices: async (mints) => ({
+      solUsd: 100, rejected: [],
+      agreed: new Map(mints.map((m) => [m, 0.001 * (1 + (Date.now() - born) / 1e6)])),
+    }),
+    majors: keep ? ["So11111111111111111111111111111111111111112"] : [],
+    candidates: async () => ({ new: [token], established: [lonely] }),
+    learn: async () => {},
+    measure: async () => {},
+    check: async (mint) => {
+      const row = tokens.all().get(mint);
+      return row ? { ok: true, token: row } : { ok: false, reason: "It has $412 of liquidity. Rounds need at least $8,000." };
+    },
+  },
+  tokens,
+  { ...config, durations, listingSeconds: 60, twapWindow: 6, sampleSeconds: 1, holdWindow: 12, snapshotSeconds: 2, wigPriceMint: null, wigPriceSol: 0.000001 },
 );
 await keeper.postWigPrice();
+serveApi(tokens, keeper, 8788, "127.0.0.1");
 const holdingOf = () => program.account.holding.fetch(pda.holding(up1.publicKey));
 // "24h" is 12 seconds here. up1's $WIG must count only after it has been held that long.
 const heldFrom = Date.now();
@@ -102,6 +122,7 @@ assert(Date.now() - heldFrom >= 11_000, "holding posted before the window passed
 assert.equal((await holdingOf()).amount.toString(), (400_000n * 1_000_000n).toString());
 console.log("24h minimum posted by the keeper");
 await keeper.refreshListing();
+await keeper.advanceRounds();
 await keeper.createRounds();
 keeper.run().catch((e) => { console.error(e); process.exit(1); });
 
@@ -144,10 +165,13 @@ const claim = async (k: Keypair, r: PublicKey, holds = false) => {
 };
 assert.deepEqual(
   await Promise.all([claim(up1, round, true), claim(up2, round), claim(down, round), claim(solo, oneSided)]),
-  [SOL + SOL / 2n, 2n * SOL + SOL / 2n, 3n * SOL, 3n * SOL],
+  // Each winner won 0.5 SOL, less 1%.
+  [SOL + 495n * SOL / 1000n, 2n * SOL + 495n * SOL / 1000n, 3n * SOL, 3n * SOL],
 );
 await assert.rejects(claim(up1, round, true), /AlreadyClaimed|custom program error/);
 console.log("payouts correct");
+assert.equal(await distributor.collect(), SOL / 100n);
+console.log("win fee collected from the boost vault");
 
 const epochId = settled.boostEpoch!.toNumber();
 const epoch = await until("epoch funding", 75, async () => {
@@ -162,6 +186,20 @@ const expected = (4n * SOL / 10n) * BigInt(epoch.pot.toString()) / BigInt(epoch.
 assert.equal(BigInt(position.boostPaid.toString()), expected);
 assert.equal((await getAccount(connection, ata)).amount, 400_000n * 1_000_000n + expected);
 console.log(`boost correct: ${Number(expected) / 1e6} $WIG from a ${Number(epoch.pot) / 1e6} $WIG pot, paid to the wallet`);
+
+// A caller opens a round themselves and pays its rent.
+const opened = await keeper.openRound({ mint: new PublicKey(token), duration: 3600, user: solo.publicKey, side: "up", stake: SOL, risk: 25, holds: false });
+if (keep) assert("error" in opened);
+else {
+  assert("transaction" in opened);
+  const tx = Transaction.from(Buffer.from(opened.transaction, "base64"));
+  tx.partialSign(solo);
+  await confirm(connection, await connection.sendRawTransaction(tx.serialize()), opened.lastValidBlockHeight);
+  assert((await program.account.round.fetch(pda.round(new PublicKey(token), 3600, 0))).rentPayer.equals(solo.publicKey));
+  assert.deepEqual(await keeper.openRound({ mint: Keypair.generate().publicKey, duration: 3600, user: solo.publicKey, side: "up", stake: SOL, risk: 25, holds: false }),
+    { error: "It has $412 of liquidity. Rounds need at least $8,000." });
+  console.log("caller-opened round correct");
+}
 
 // Selling shows up in the next snapshot, and the empty holding is closed.
 await c.send(createTransferInstruction(ata, dealerAta, up1.publicKey, 400_000n * 1_000_000n + expected));

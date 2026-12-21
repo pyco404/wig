@@ -25,15 +25,28 @@ export function split(total: bigint, chunks: number): bigint[] {
 }
 
 /**
- * Once per epoch: swaps the distribution wallet's SOL into $WIG and deposits it in the boost pot, before the
+ * Once per epoch: collects win fees from the boost vault, swaps the distribution wallet's SOL into $WIG and deposits it in the boost pot, before the
  * epoch closes. The keeper then funds the closed epoch from the pot.
  */
 export class Distributor {
-  /** `chain.signer` is the distribution wallet. It should hold nothing but creator fees. */
+  /** `chain.signer` is the distribution wallet. It should hold nothing but creator fees and win fees. */
   constructor(private chain: Chain, private swapper: Swapper, private wig: Wig, private opts: DistributorOptions) {}
+
+  /** Moves the boost vault's SOL, from win fees and rounding dust, into the distribution wallet. */
+  async collect(): Promise<bigint> {
+    const { connection, signer, ix } = this.chain;
+    const vault = (await connection.getAccountInfo(pda.boostVault(), "confirmed"))!;
+    const spare = BigInt(vault.lamports - (await connection.getMinimumBalanceForRentExemption(vault.data.length)));
+    // Not worth a transaction fee.
+    if (spare < 100_000n) return 0n;
+    await this.chain.send(await ix.sweepBoostSol(signer.publicKey, signer.publicKey));
+    log(`Collected ${Number(spare) / 1e9} SOL of win fees`);
+    return spare;
+  }
 
   /** Swaps in chunks, `pause` seconds apart. A chunk that fails twice keeps its SOL for the next epoch. */
   async swapAll(pause: number): Promise<void> {
+    await this.collect().catch((e) => log(`FAILED collecting win fees: ${(e as Error).message}. They wait for the next epoch.`));
     const balance = BigInt(await this.chain.connection.getBalance(this.chain.signer.publicKey));
     const spend = balance - this.opts.keep;
     if (spend < this.opts.minimum) return log(`Nothing to swap: ${Number(balance) / 1e9} SOL in the wallet`);

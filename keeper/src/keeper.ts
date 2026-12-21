@@ -1,21 +1,27 @@
 import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
-import { DAY, DURATION_LABELS, pda, refundDelay, WIG_PRICE_SCALE } from "@wig/client";
+import { DAY, DURATION_LABELS, pda, refundDelay, type SideName, WIG_PRICE_SCALE } from "@wig/client";
 import type { Chain, RoundRow } from "./chain";
 import type { config as Config } from "./config";
-import type { ReadPrices } from "./feed";
 import { changes, type HoldingStore, minimums } from "./holdings";
-import { topTraded, usdPrices, WSOL } from "./jupiter";
 import { nextAction, needsSamples } from "./lifecycle";
-import { eligible } from "./listing";
+import type { Check, Market } from "./market";
+import { isLiquid, trackedSet } from "./listing";
+import type { TokenStore } from "./tokens";
 import { type SampleStore, toOnChain, twap } from "./twap";
 
 const log = (msg: string) => console.log(`${new Date().toISOString()} ${msg}`);
 const message = (e: unknown) => (e instanceof Error ? e.message.split("\n")[0] : String(e));
 
+export type OpenRequest = { mint: PublicKey; duration: number; user: PublicKey; side: SideName; stake: bigint; risk: number; holds: boolean };
+
 /** Each public method is one job. A failure is logged and retried on the next pass. */
 export class Keeper {
-  /** Mints approved by the last listing pass. */
-  private listed: string[] = [];
+  /** Mints that get rolling rounds. */
+  private tracked = new Set<string>();
+  /** Callers seen in each live round, to notice new calls. */
+  private callers = new Map<string, number>();
+  private listAt = 0;
+  private measureAt = 0;
   private live: RoundRow[] = [];
   private warned = new Set<string>();
   /** When to take the next $WIG snapshot. */
@@ -25,10 +31,9 @@ export class Keeper {
     private chain: Chain,
     private store: SampleStore,
     private holdings: HoldingStore,
-    private readPrices: ReadPrices,
+    private market: Market,
+    private tokens: TokenStore,
     private cfg: typeof Config,
-    /** Fixed mints instead of the listing filter, for local end-to-end runs. */
-    private fixedMints: string[] | null = null,
   ) {}
 
   private async attempt(what: string, run: () => Promise<unknown>) {
@@ -55,9 +60,9 @@ export class Keeper {
       ),
     ];
     if (!mints.length) return;
-    const { agreed, rejected } = await this.readPrices(mints);
+    const { agreed, rejected } = await this.market.prices(mints);
     for (const [mint, price] of agreed) this.store.add(mint, now, price);
-    for (const r of rejected) log(`Sample dropped for ${r.mint.slice(0, 6)}: ${`Jupiter ${r.price ?? "none"} vs pool ${r.reference ?? "none"}`}`);
+    for (const r of rejected) log(`Sample dropped for ${r.mint.slice(0, 6)}: ${`${r.price?.source ?? "Price"} ${r.price?.usd ?? "none"} vs reference ${r.reference ?? "none"}`}`);
   }
 
   private price(r: RoundRow, at: number): bigint | null {
@@ -80,7 +85,38 @@ export class Keeper {
       this.chain.rounds("open"), this.chain.rounds("locked"), this.chain.now(),
     ]);
     this.live = [...open, ...locked];
-    for (const r of this.live) await this.advance(r, now);
+    this.noteCalls(now);
+    this.track(now);
+    await this.each(this.live, (r) => this.advance(r, now));
+  }
+
+  /** Runs a job for each item, several at a time, so one slow transaction doesn't hold up every other round. */
+  private async each<T>(items: T[], job: (item: T) => Promise<unknown>) {
+    const queue = items.values();
+    await Promise.all(Array.from({ length: Math.max(1, this.cfg.concurrency) }, async () => {
+      for (const item of queue) await job(item);
+    }));
+  }
+
+  /** Records when each token was last called, from the change in its rounds' caller counts. */
+  private noteCalls(now: number) {
+    const before = this.callers;
+    this.callers = new Map(this.live.map((r) => [r.key.toBase58(), r.account.upCount + r.account.downCount]));
+    for (const r of this.live) {
+      const [key, count] = [r.key.toBase58(), r.account.upCount + r.account.downCount];
+      if (!count || count === before.get(key)) continue;
+      // After a restart the time of the last call isn't known, only that it came after the round opened.
+      this.tokens.called(r.account.mint.toBase58(), before.has(key) || now < r.account.openTs.toNumber() + 60 ? now : r.account.openTs.toNumber());
+    }
+  }
+
+  private track(now: number) {
+    const { callTrackingSeconds, maxTracked, minLiquidityUsd } = this.cfg;
+    const known = this.tokens.all();
+    const next = trackedSet(this.market.majors, this.tokens.calls(), this.tokens.auto(), (m) => isLiquid(known.get(m), minLiquidityUsd), now, callTrackingSeconds, maxTracked);
+    if (next.length === this.tracked.size && next.every((m) => this.tracked.has(m))) return;
+    this.tracked = new Set(next);
+    this.tokens.setListed(next);
   }
 
   /**
@@ -91,7 +127,7 @@ export class Keeper {
   private async roll(what: string, r: RoundRow, end: TransactionInstruction) {
     const { chain } = this;
     const [mint, duration, id] = [r.account.mint, r.account.duration.toNumber(), r.account.id.toNumber() + 1];
-    if (this.listed.includes(mint.toBase58()) && this.cfg.durations.includes(duration)) {
+    if (this.tracked.has(mint.toBase58()) && this.cfg.durations.includes(duration)) {
       const open = await chain.ix.createRound(chain.signer.publicKey, mint, duration, id);
       if (await this.attempt(`${what}, open #${id}`, () => chain.send(end, open))) return;
     }
@@ -192,31 +228,73 @@ export class Keeper {
     this.store.prune(now - 2 * DAY);
   }
 
+  /** Refreshes the automatically tracked tokens once an hour. A failed refresh is retried on the next pass. */
   async refreshListing() {
-    if (this.fixedMints) {
-      this.listed = this.fixedMints;
-      return;
+    await this.market.learn([...new Set(this.live.map((r) => r.account.mint.toBase58()))]);
+    if (Date.now() >= this.measureAt) {
+      const { callTrackingSeconds, liquiditySeconds, minLiquidityUsd } = this.cfg;
+      // Tokens under the floor are measured too, so one that recovers comes back.
+      const recent = [...this.tokens.calls()].filter(([, at]) => Date.now() / 1000 - at < callTrackingSeconds).map(([m]) => m);
+      const mints = [...new Set([...this.tokens.auto(), ...recent])];
+      await this.market.measure(mints);
+      this.measureAt = Date.now() + liquiditySeconds * 1000;
+      const known = this.tokens.all();
+      const thin = mints.filter((m) => this.tracked.has(m) && !isLiquid(known.get(m), minLiquidityUsd));
+      if (thin.length) log(`Below $${minLiquidityUsd} liquidity, no new rounds: ${thin.map((m) => m.slice(0, 6)).join(", ")}`);
     }
-    const [tokens, sol] = await Promise.all([topTraded(), usdPrices([WSOL])]);
-    const candidates = eligible(tokens, sol.get(WSOL)!, Date.now() / 1000, this.cfg).slice(0, 49).map((t) => t.id);
-    // Only list what passes the price check, or its rounds could never settle.
-    const { agreed } = await this.readPrices(candidates);
-    this.listed = candidates.filter((m) => agreed.has(m)).slice(0, this.cfg.maxTokens);
-    log(`Listed ${this.listed.length} tokens`);
+    if (Date.now() < this.listAt) return;
+    const candidates = await this.market.candidates();
+    // Only track what passes the price check, or its rounds could never settle.
+    const pick = async (mints: string[], most: number) => {
+      const out: string[] = [];
+      for (let i = 0; i < mints.length && out.length < most; i += 49) {
+        const { agreed } = await this.market.prices(mints.slice(i, i + 49));
+        out.push(...mints.slice(i, i + 49).filter((m) => agreed.has(m)));
+      }
+      return out.slice(0, most);
+    };
+    const [fresh, established] = [await pick(candidates.new, this.cfg.newTokens), await pick(candidates.established, this.cfg.establishedTokens)];
+    this.tokens.setAuto([...fresh, ...established]);
+    this.listAt = Date.now() + this.cfg.listingSeconds * 1000;
+    log(`Auto-tracking ${fresh.length} new, ${established.length} established and ${this.market.majors.length} major tokens`);
+  }
+
+  /** The checks a token has to pass before a caller may open a round for it. */
+  async check(mint: string): Promise<Check> {
+    if (this.tracked.has(mint)) return this.market.check(mint);
+    if (this.tracked.size >= this.cfg.maxTracked) return { ok: false, reason: "Rounds are full right now. Try again later, or pick a listed token." };
+    return this.market.check(mint);
+  }
+
+  /**
+   * A transaction that opens a round and places its first call. The caller pays the round's rent. Signed here only
+   * after the token passes the checks; the caller adds their signature and sends it.
+   */
+  async openRound(o: OpenRequest): Promise<{ transaction: string; lastValidBlockHeight: number } | { error: string }> {
+    const verdict = await this.check(o.mint.toBase58());
+    if (!verdict.ok) return { error: verdict.reason };
+    const { chain } = this;
+    const [market] = await chain.markets([pda.market(o.mint, o.duration)]);
+    if (market?.openRound) return { error: "Someone just opened this round. Refresh to join it." };
+    const id = market?.nextRoundId.toNumber() ?? 0;
+    const me = chain.signer.publicKey;
+    return chain.coSign(o.user,
+      await chain.ix.createRound(me, o.mint, o.duration, id, o.user),
+      await chain.ix.placeCall(o.user, pda.round(o.mint, o.duration, id), o.side, o.stake, o.risk, o.holds));
   }
 
   async createRounds() {
-    const wanted = this.listed.flatMap((m) => this.cfg.durations.map((d) => ({ mint: new PublicKey(m), duration: d })));
+    const wanted = [...this.tracked].flatMap((m) => this.cfg.durations.map((d) => ({ mint: new PublicKey(m), duration: d })));
     for (let i = 0; i < wanted.length; i += 100) {
       const batch = wanted.slice(i, i + 100);
       const markets = await this.chain.markets(batch.map((w) => pda.market(w.mint, w.duration)));
-      for (const [j, w] of batch.entries()) {
+      await this.each([...batch.entries()], async ([j, w]) => {
         const market = markets[j];
-        if (market?.openRound) continue;
+        if (market?.openRound) return;
         const id = market?.nextRoundId.toNumber() ?? 0;
         await this.attempt(`open ${w.mint.toBase58().slice(0, 6)} ${DURATION_LABELS[w.duration]} #${id}`, async () =>
           this.chain.send(await this.chain.ix.createRound(this.chain.signer.publicKey, w.mint, w.duration, id)));
-      }
+      });
     }
   }
 
@@ -245,7 +323,7 @@ export class Keeper {
   async postWigPrice() {
     let sol = this.cfg.wigPriceSol;
     if (this.cfg.wigPriceMint) {
-      const { agreed, solUsd } = await this.readPrices([this.cfg.wigPriceMint]);
+      const { agreed, solUsd } = await this.market.prices([this.cfg.wigPriceMint]);
       const usd = agreed.get(this.cfg.wigPriceMint);
       if (!usd) return log("$WIG price skipped: sources missing or disagree");
       sol = usd / solUsd;

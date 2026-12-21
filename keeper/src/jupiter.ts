@@ -1,5 +1,5 @@
 import { config } from "./config";
-import { retryFetch } from "./http";
+import { pacedFetch } from "./http";
 
 const BASE = "https://api.jup.ag";
 export const WSOL = "So11111111111111111111111111111111111111112";
@@ -13,30 +13,37 @@ export type JupiterToken = {
   usdPrice?: number;
   firstPool?: { createdAt: string };
   stats1h?: { buyVolume?: number; sellVolume?: number };
+  stats24h?: { buyVolume?: number; sellVolume?: number; priceChange?: number };
 };
 
-// Without a key Jupiter allows about one request every two seconds, so calls wait their turn.
-const SPACING_MS = config.jupiterApiKey ? 200 : 2100;
-let queue: Promise<unknown> = Promise.resolve();
-function inTurn<T>(run: () => Promise<T>): Promise<T> {
-  const result = queue.then(run);
-  queue = result.then(
-    () => new Promise((r) => setTimeout(r, SPACING_MS)),
-    () => new Promise((r) => setTimeout(r, SPACING_MS)),
-  );
-  return result;
-}
+// Without a key Jupiter allows about one request every two seconds.
+const paced = pacedFetch(config.jupiterApiKey ? 5 : 0.45);
 
-const get = <T>(path: string): Promise<T> => inTurn(() => request<T>(path));
-
-async function request<T>(path: string): Promise<T> {
+async function get<T>(path: string): Promise<T> {
   const headers: Record<string, string> = config.jupiterApiKey ? { "x-api-key": config.jupiterApiKey } : {};
-  const res = await retryFetch(BASE + path, { headers });
+  const res = await paced(BASE + path, { headers });
   if (!res.ok) throw new Error(`Jupiter ${path.split("?")[0]}: HTTP ${res.status}`);
   return res.json() as Promise<T>;
 }
 
-export const topTraded = () => get<JupiterToken[]>("/tokens/v2/toptraded/1h?limit=100");
+/** Token details by mint. */
+export async function searchTokens(mints: string[]): Promise<JupiterToken[]> {
+  const out: JupiterToken[] = [];
+  for (let i = 0; i < mints.length; i += 100) {
+    const batch = mints.slice(i, i + 100);
+    out.push(...(await get<JupiterToken[]>(`/tokens/v2/search?query=${batch.join(",")}`)).filter((t) => batch.includes(t.id)));
+  }
+  return out;
+}
+
+/** Jupiter lists at most 100 tokens at a time, so this joins several of its rankings. */
+export async function popularTokens(): Promise<JupiterToken[]> {
+  const out = new Map<string, JupiterToken>();
+  for (const list of ["toptraded/24h", "toptraded/6h", "toptraded/1h", "toptrending/24h", "toptrending/6h", "toptrending/1h", "toporganicscore/24h"]) {
+    for (const t of await get<JupiterToken[]>(`/tokens/v2/${list}?limit=100`)) out.set(t.id, t);
+  }
+  return [...out.values()];
+}
 
 /** USD prices by mint. Mints without a price are left out. */
 export async function usdPrices(mints: string[]): Promise<Map<string, number>> {
