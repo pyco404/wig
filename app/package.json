@@ -7,7 +7,7 @@
     "start": "next start",
     "brand": "tsx scripts/brand.mts",
     "typecheck": "tsc --noEmit",
-    "e2e": "tsx e2e/browser.mts && tsx e2e/email.mts"
+    "e2e": "tsx e2e/nav.mts && tsx e2e/browser.mts && tsx e2e/email.mts"
   },
   "dependencies": {
     "@privy-io/react-auth": "3.54.0",
@@ -22,6 +22,7 @@
     "@solana/web3.js": "^1.98.4",
     "@tanstack/react-query": "^5.108.0",
     "@wig/client": "workspace:*",
+    "lucide-react": "0.554.0",
     "next": "^16.5.0",
     "qrcode.react": "^4.2.0",
     "react": "^19.3.0",

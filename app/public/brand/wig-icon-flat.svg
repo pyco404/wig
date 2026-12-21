@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="wig.fun icon">
+  <defs><clipPath id="t"><rect width="120" height="60"/></clipPath></defs>
+  <circle cx="60" cy="60" r="56" fill="#F2F2F0"/>
+  <circle cx="60" cy="60" r="56" fill="#F2C94C" clip-path="url(#t)"/>
+  <g fill="none" stroke="#0E0F12" stroke-width="13" stroke-linecap="round" stroke-linejoin="round">
+    <polyline points="38,46 60,24 82,46"/>
+    <polyline points="38,74 60,96 82,74"/>
+  </g>
+</svg>
