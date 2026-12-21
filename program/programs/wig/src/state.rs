@@ -143,11 +143,11 @@ pub struct RoundVault {}
 pub struct Position {
     pub round: Pubkey,
     pub user: Pubkey,
-    /// True once this position no longer reserves staked $WIG. At a fixed offset for filtering.
+    /// True once this position no longer reserves boost capacity. At a fixed offset for filtering.
     pub capacity_released: bool,
     pub stake: u64,
     pub at_risk: u64,
-    /// min(at_risk, unused staked $WIG value) when the call was placed.
+    /// min(at_risk, unused $WIG holding value) when the call was placed.
     pub eligible_at_risk: u64,
     pub payout: u64,
     /// Raw $WIG.
@@ -162,16 +162,13 @@ pub struct Position {
     pub bump: u8,
 }
 
-/// One wallet's staked $WIG.
+/// What one wallet's $WIG counts for. The $WIG itself never leaves the wallet.
 #[account]
 #[derive(InitSpace)]
-pub struct UserStake {
+pub struct Holding {
     pub user: Pubkey,
-    /// Raw $WIG that counts toward boost.
+    /// Lowest raw $WIG balance over the last 24 hours, posted by the keeper.
     pub amount: u64,
-    /// Raw $WIG in cooldown. Counts toward nothing.
-    pub pending: u64,
-    pub unlock_ts: i64,
     /// Lamports of eligible at-risk reserved by open positions.
     pub capacity_used: u64,
     pub bump: u8,

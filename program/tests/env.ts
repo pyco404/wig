@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import * as anchor from "@coral-xyz/anchor";
-import { AccountLayout, createTransferInstruction, MintLayout, TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import { AccountLayout, createAssociatedTokenAccountIdempotentInstruction, createTransferInstruction, MintLayout, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { Keypair, PublicKey, Transaction, type Connection, type TransactionInstruction } from "@solana/web3.js";
 import { address, getTransactionDecoder, lamports as toLamports } from "@solana/kit";
 import { FailedTransactionMetadata, LiteSVM } from "litesvm";
@@ -32,7 +32,7 @@ export class Env {
     if (init) {
       await e.send(e.admin, e.ix.initConfig(e.admin.publicKey, e.keeper.publicKey, e.wigMint));
       // 1 WIG = 1000 lamports, so 1M WIG = 1 SOL
-      await e.send(e.admin, e.ix.initStaking(e.admin.publicKey, e.wigMint, TOKEN_PROGRAM_ID));
+      await e.send(e.admin, e.ix.initBoost(e.admin.publicKey, e.wigMint, TOKEN_PROGRAM_ID));
       await e.send(e.keeper, e.ix.setWigPrice(e.keeper.publicKey, 1_000_000_000n));
     }
     return e;
@@ -82,7 +82,7 @@ export class Env {
     return k;
   }
 
-  /** Sets a wallet's unstaked $WIG balance in whole tokens. */
+  /** Sets a wallet's $WIG balance in whole tokens. */
   setWig(user: PublicKey, whole: number, mint = this.wigMint): PublicKey {
     const data = Buffer.alloc(AccountLayout.span);
     AccountLayout.encode({
@@ -95,15 +95,14 @@ export class Env {
     return key;
   }
 
-  /** Gives the wallet $WIG and stakes it. */
-  async stake(user: Keypair, whole: number) {
+  /** Posts a wallet's 24h minimum, like the keeper does, and gives it that much $WIG. */
+  async hold(user: Keypair, whole: number) {
     this.setWig(user.publicKey, whole);
-    await this.send(user, this.ix.stakeWig(user.publicKey, this.wigMint, TOKEN_PROGRAM_ID, wig(whole)));
+    await this.send(this.keeper, this.ix.setHolding(this.keeper.publicKey, user.publicKey, wig(whole)));
   }
-  userStake = (u: Keypair) => this.decode<anchor.IdlAccounts<Wig>["userStake"]>("userStake", pda.stake(u.publicKey));
-  capacity = (u: Keypair) => BigInt(this.userStake(u).capacityUsed.toString());
-  unstake = (u: Keypair, whole: number) => this.send(u, this.ix.requestUnstake(u.publicKey, wig(whole)));
-  withdraw = (u: Keypair) => this.send(u, this.ix.withdrawWig(u.publicKey, this.wigMint, TOKEN_PROGRAM_ID));
+  wig = (u: Keypair) => wigAta(this.wigMint, u.publicKey, TOKEN_PROGRAM_ID);
+  holding = (u: Keypair) => this.decode<anchor.IdlAccounts<Wig>["holding"]>("holding", pda.holding(u.publicKey));
+  capacity = (u: Keypair) => BigInt(this.holding(u).capacityUsed.toString());
   wigBalance = (k: PublicKey) => AccountLayout.decode(this.read(k)!.data).amount;
 
   now = () => Number(this.svm.getClock().unixTimestamp);
@@ -157,7 +156,7 @@ export class Env {
     return pda.round(mint, duration, id);
   }
   call(user: Keypair, round: PublicKey, side: SideName, stake: bigint, risk: number) {
-    return this.send(user, this.ix.placeCall(user.publicKey, round, side, stake, risk, this.exists(pda.stake(user.publicKey))));
+    return this.send(user, this.ix.placeCall(user.publicKey, round, side, stake, risk, this.exists(pda.holding(user.publicKey))));
   }
   ref(key: PublicKey) {
     const r = this.round(key);
@@ -178,12 +177,14 @@ export class Env {
   /** Claims and returns what the wallet received, before the network fee. */
   async claim(user: Keypair, round: PublicKey): Promise<bigint> {
     const before = this.balance(user.publicKey);
-    await this.send(user, this.ix.claim(user.publicKey, round, this.exists(pda.stake(user.publicKey))));
+    await this.send(user, this.ix.claim(user.publicKey, round, this.exists(pda.holding(user.publicKey))));
     return this.balance(user.publicKey) - before + FEE;
   }
   async claimBoost(user: Keypair, round: PublicKey, epoch: number): Promise<bigint> {
     // Read the position, because the first claim of an epoch also pays rent for the tally account.
-    await this.send(user, this.ix.claimBoost(user.publicKey, round, epoch, this.wigMint, TOKEN_PROGRAM_ID));
+    await this.send(user, Promise.resolve(createAssociatedTokenAccountIdempotentInstruction(
+      user.publicKey, wigAta(this.wigMint, user.publicKey, TOKEN_PROGRAM_ID), user.publicKey, this.wigMint)),
+      this.ix.claimBoost(user.publicKey, round, epoch, this.wigMint, TOKEN_PROGRAM_ID));
     return BigInt(this.position(round, user).boostPaid.toString());
   }
   /** Puts whole $WIG in the boost pot. */

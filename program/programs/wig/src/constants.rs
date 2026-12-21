@@ -15,9 +15,7 @@ pub const BOOST_VAULT_SEED: &[u8] = b"boost_vault";
 #[constant]
 pub const EPOCH_SEED: &[u8] = b"epoch";
 #[constant]
-pub const STAKE_SEED: &[u8] = b"stake";
-#[constant]
-pub const STAKE_VAULT_SEED: &[u8] = b"stake_vault";
+pub const HOLDING_SEED: &[u8] = b"holding";
 #[constant]
 pub const BOOST_WIG_SEED: &[u8] = b"boost_wig";
 #[constant]
@@ -46,14 +44,12 @@ pub const BOOST_CLAIM_WINDOW: i64 = 7 * DAY;
 mod timing {
     pub const MIN_OPEN: i64 = 15 * 60;
     pub const EPOCH_LENGTH: i64 = super::DAY;
-    pub const UNSTAKE_COOLDOWN: i64 = 7 * super::DAY;
     pub const EXTRA_DURATION: Option<i64> = None;
 }
 #[cfg(feature = "short-rounds")]
 mod timing {
     pub const MIN_OPEN: i64 = 12;
     pub const EPOCH_LENGTH: i64 = 45;
-    pub const UNSTAKE_COOLDOWN: i64 = 20;
     pub const EXTRA_DURATION: Option<i64> = Some(15);
 }
 pub use timing::*;

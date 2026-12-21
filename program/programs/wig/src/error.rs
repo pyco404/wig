@@ -46,16 +46,10 @@ pub enum WigError {
     NothingToSweep,
     #[msg("Vault balance is too low")]
     InsufficientVault,
-    #[msg("You don't have that much $WIG staked")]
-    NotEnoughStaked,
-    #[msg("Your open calls are using this $WIG. Wait for them to settle, or unstake less")]
-    CapacityInUse,
-    #[msg("Nothing is waiting to be withdrawn")]
-    NothingToWithdraw,
-    #[msg("The 7 day unstaking cooldown isn't over yet")]
-    CooldownActive,
-    #[msg("Pass the user's stake account")]
-    MissingStake,
+    #[msg("Pass the user's holding account")]
+    MissingHolding,
+    #[msg("Open calls still use this holding")]
+    HoldingInUse,
     #[msg("Boost capacity was already released")]
     AlreadyReleased,
     #[msg("Release the position's boost capacity first")]

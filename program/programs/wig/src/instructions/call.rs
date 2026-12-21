@@ -27,8 +27,8 @@ pub struct PlaceCall<'info> {
     )]
     pub position: Account<'info, Position>,
     /// Leave out to call without boost.
-    #[account(mut, seeds = [STAKE_SEED, user.key().as_ref()], bump = user_stake.bump)]
-    pub user_stake: Option<Account<'info, UserStake>>,
+    #[account(mut, seeds = [HOLDING_SEED, user.key().as_ref()], bump = holding.bump)]
+    pub holding: Option<Account<'info, Holding>>,
     pub system_program: Program<'info, System>,
 }
 
@@ -44,8 +44,8 @@ pub fn place_call(ctx: Context<PlaceCall>, side: Side, stake: u64, risk: u8) -> 
     );
     let at_risk = mul_div(stake, risk as u64, 100)?;
     require!(at_risk > 0, WigError::StakeTooSmall);
-    let eligible_at_risk = match &mut ctx.accounts.user_stake {
-        Some(stake) => stake.reserve(config, at_risk)?,
+    let eligible_at_risk = match &mut ctx.accounts.holding {
+        Some(holding) => holding.reserve(config, at_risk)?,
         None => 0,
     };
 
@@ -108,8 +108,8 @@ pub struct Claim<'info> {
     #[account(mut, seeds = [BOOST_VAULT_SEED], bump = boost_vault.bump)]
     pub boost_vault: Account<'info, BoostVault>,
     /// Needed only while the position still reserves boost capacity.
-    #[account(mut, seeds = [STAKE_SEED, user.key().as_ref()], bump = user_stake.bump)]
-    pub user_stake: Option<Account<'info, UserStake>>,
+    #[account(mut, seeds = [HOLDING_SEED, user.key().as_ref()], bump = holding.bump)]
+    pub holding: Option<Account<'info, Holding>>,
 }
 
 pub fn claim(ctx: Context<Claim>) -> Result<()> {
@@ -138,7 +138,7 @@ pub fn claim(ctx: Context<Claim>) -> Result<()> {
     };
 
     if !position.capacity_released {
-        ctx.accounts.user_stake.as_mut().ok_or(WigError::MissingStake)?.release(position)?;
+        ctx.accounts.holding.as_mut().ok_or(WigError::MissingHolding)?.release(position)?;
     }
     position.claimed = true;
     position.payout = payout;

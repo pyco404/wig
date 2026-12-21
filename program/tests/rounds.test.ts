@@ -205,7 +205,7 @@ describe("claims", () => {
     await e.settle(round, 101n);
     const ix = await e.program.methods.claim().accountsStrict({
       user: b.publicKey, round, vault: pda.vault(round), position: pda.position(round, a.publicKey),
-      boostVault: pda.boostVault(), userStake: null,
+      boostVault: pda.boostVault(), holding: null,
     }).instruction();
     await expect(e.send(b, ix)).rejects.toThrow("Unauthorized");
   });

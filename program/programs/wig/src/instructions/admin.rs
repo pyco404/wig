@@ -1,6 +1,6 @@
 use crate::{constants::*, error::WigError, math::*, program::Wig, state::*};
 use anchor_lang::prelude::*;
-use anchor_spl::token_interface::Mint;
+use anchor_spl::token_interface::{Mint, TokenAccount, TokenInterface};
 
 fn check_risk_limits(min: u8, max: u8) -> Result<()> {
     require!(
@@ -51,6 +51,34 @@ pub fn init_config(ctx: Context<InitConfig>, keeper: Pubkey, min_risk: u8, max_r
     });
     ctx.accounts.boost_vault.set_inner(BoostVault { current_epoch: 0, reserved: 0, bump: ctx.bumps.boost_vault });
     ctx.accounts.epoch.open(0, now, ctx.bumps.epoch)
+}
+
+#[derive(Accounts)]
+pub struct InitBoost<'info> {
+    #[account(mut)]
+    pub admin: Signer<'info>,
+    #[account(
+        mut, seeds = [CONFIG_SEED], bump = config.bump,
+        has_one = admin @ WigError::Unauthorized, has_one = wig_mint
+    )]
+    pub config: Account<'info, Config>,
+    pub wig_mint: InterfaceAccount<'info, Mint>,
+    #[account(
+        init, payer = admin, seeds = [BOOST_WIG_SEED], bump,
+        token::mint = wig_mint, token::authority = config, token::token_program = token_program
+    )]
+    pub boost_wig: InterfaceAccount<'info, TokenAccount>,
+    pub token_program: Interface<'info, TokenInterface>,
+    pub system_program: Program<'info, System>,
+}
+
+/// Creates the $WIG boost pot. Separate from init_config so an existing deployment can add it.
+pub fn init_boost(ctx: Context<InitBoost>) -> Result<()> {
+    let config = &mut ctx.accounts.config;
+    if config.max_boost_per_epoch == 0 {
+        config.max_boost_per_epoch = DEFAULT_MAX_BOOST_PER_EPOCH;
+    }
+    Ok(())
 }
 
 impl BoostEpoch {

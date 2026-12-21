@@ -30,17 +30,14 @@ pub mod wig {
     ) -> Result<()> {
         instructions::update_config(ctx, new_admin, new_keeper, min_risk, max_risk, max_boost_per_epoch)
     }
-    pub fn init_staking(ctx: Context<InitStaking>) -> Result<()> {
-        instructions::init_staking(ctx)
+    pub fn init_boost(ctx: Context<InitBoost>) -> Result<()> {
+        instructions::init_boost(ctx)
     }
-    pub fn stake_wig(ctx: Context<StakeWig>, amount: u64) -> Result<()> {
-        instructions::stake_wig(ctx, amount)
+    pub fn set_holding(ctx: Context<SetHolding>, amount: u64) -> Result<()> {
+        instructions::set_holding(ctx, amount)
     }
-    pub fn request_unstake(ctx: Context<RequestUnstake>, amount: u64) -> Result<()> {
-        instructions::request_unstake(ctx, amount)
-    }
-    pub fn withdraw_wig(ctx: Context<WithdrawWig>) -> Result<()> {
-        instructions::withdraw_wig(ctx)
+    pub fn close_holding(ctx: Context<CloseHolding>) -> Result<()> {
+        instructions::close_holding(ctx)
     }
     pub fn release_capacity(ctx: Context<ReleaseCapacity>) -> Result<()> {
         instructions::release_capacity(ctx)
