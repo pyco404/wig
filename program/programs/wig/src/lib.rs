@@ -1,0 +1,71 @@
+use anchor_lang::prelude::*;
+
+pub mod constants;
+pub mod error;
+pub mod events;
+pub mod instructions;
+pub mod math;
+pub mod oracle;
+pub mod state;
+
+use instructions::*;
+use state::Side;
+
+declare_id!("CiXw9CqqPbbaS5B4ArvhC6yzfHeS4UbsBPvyq1rxPvWN");
+
+#[program]
+pub mod wig {
+    use super::*;
+
+    pub fn init_config(ctx: Context<InitConfig>, keeper: Pubkey, min_risk: u8, max_risk: u8) -> Result<()> {
+        instructions::init_config(ctx, keeper, min_risk, max_risk)
+    }
+    pub fn update_config(
+        ctx: Context<UpdateConfig>,
+        new_admin: Option<Pubkey>,
+        new_keeper: Option<Pubkey>,
+        min_risk: Option<u8>,
+        max_risk: Option<u8>,
+    ) -> Result<()> {
+        instructions::update_config(ctx, new_admin, new_keeper, min_risk, max_risk)
+    }
+    pub fn set_wig_price(ctx: Context<SetWigPrice>, price: u64) -> Result<()> {
+        instructions::set_wig_price(ctx, price)
+    }
+    pub fn create_round(ctx: Context<CreateRound>, mint: Pubkey, duration: i64) -> Result<()> {
+        instructions::create_round(ctx, mint, duration)
+    }
+    pub fn place_call(ctx: Context<PlaceCall>, side: Side, stake: u64, risk: u8) -> Result<()> {
+        instructions::place_call(ctx, side, stake, risk)
+    }
+    pub fn lock_round(ctx: Context<LockRound>, start_price: u64) -> Result<()> {
+        instructions::lock_round(ctx, start_price)
+    }
+    pub fn settle_round(ctx: Context<SettleRound>, end_price: u64) -> Result<()> {
+        instructions::settle_round(ctx, end_price)
+    }
+    pub fn cancel_round(ctx: Context<CancelRound>) -> Result<()> {
+        instructions::cancel_round(ctx)
+    }
+    pub fn claim(ctx: Context<Claim>) -> Result<()> {
+        instructions::claim(ctx)
+    }
+    pub fn close_round(ctx: Context<CloseRound>) -> Result<()> {
+        instructions::close_round(ctx)
+    }
+    pub fn close_position(ctx: Context<ClosePosition>) -> Result<()> {
+        instructions::close_position(ctx)
+    }
+    pub fn close_epoch(ctx: Context<CloseEpoch>) -> Result<()> {
+        instructions::close_epoch(ctx)
+    }
+    pub fn fund_epoch(ctx: Context<FundEpoch>) -> Result<()> {
+        instructions::fund_epoch(ctx)
+    }
+    pub fn claim_boost(ctx: Context<ClaimBoost>) -> Result<()> {
+        instructions::claim_boost(ctx)
+    }
+    pub fn expire_epoch(ctx: Context<ExpireEpoch>) -> Result<()> {
+        instructions::expire_epoch(ctx)
+    }
+}

@@ -1,0 +1,294 @@
+import { Keypair, SystemProgram } from "@solana/web3.js";
+import { describe, expect, it } from "vitest";
+import { pda } from "@wig/client";
+import { DAY, Env, HOUR, sol } from "./env";
+
+/** a: Up 1 SOL @50%, b: Up 2 SOL @25%, c: Down 1 SOL @100%, d: Down 4 SOL @5% */
+async function mixedRound() {
+  const e = await Env.create();
+  const [a, b, c, d] = [e.wallet(), e.wallet(), e.wallet(), e.wallet()];
+  const round = await e.createRound();
+  await e.call(a, round, "up", sol(1), 50);
+  await e.call(b, round, "up", sol(2), 25);
+  await e.call(c, round, "down", sol(1), 100);
+  await e.call(d, round, "down", sol(4), 5);
+  return { e, round, a, b, c, d };
+}
+
+describe("round schedule", () => {
+  it.each([
+    [HOUR, 15 * 60], [4 * HOUR, HOUR], [DAY, 6 * HOUR], [7 * DAY, 42 * HOUR], [30 * DAY, 7.5 * DAY],
+  ])("duration %i stays open for max(15 min, 25%%) = %i", async (duration, open) => {
+    const e = await Env.create();
+    const r = e.round(await e.createRound(duration));
+    expect(r.lockTs.toNumber() - r.openTs.toNumber()).toBe(open);
+    expect(r.endTs.toNumber() - r.lockTs.toNumber()).toBe(duration);
+  });
+
+  it("rejects other durations and non-keepers", async () => {
+    const e = await Env.create();
+    await e.fails("InvalidDuration", e.keeper, e.ix.createRound(e.keeper.publicKey, e.mint, 2 * HOUR, 0));
+    await e.fails("InvalidDuration", e.keeper, e.ix.createRound(e.keeper.publicKey, e.mint, 60, 0));
+    const x = e.wallet();
+    await e.fails("Unauthorized", x, e.ix.createRound(x.publicKey, e.mint, HOUR, 0));
+  });
+
+  it("allows one open round per token and expiry, and the next once it locks", async () => {
+    const e = await Env.create();
+    const [a, b] = [e.wallet(), e.wallet()];
+    const first = await e.createRound(HOUR, 0);
+    await e.createRound(4 * HOUR, 0);
+    await e.fails("RoundAlreadyOpen", e.keeper, e.ix.createRound(e.keeper.publicKey, e.mint, HOUR, 1));
+    await e.call(a, first, "up", sol(1), 100);
+    await e.call(b, first, "down", sol(1), 100);
+    await e.lock(first);
+    const second = await e.createRound(HOUR, 1);
+    expect(e.round(first).status).toEqual({ locked: {} });
+    expect(e.round(second).status).toEqual({ open: {} });
+  });
+});
+
+describe("placing calls", () => {
+  it("records at-risk and moves the full stake to the vault", async () => {
+    const { e, round, a } = await mixedRound();
+    const r = e.round(round);
+    expect(r.upAtRisk.toString()).toBe(sol(1).toString());
+    expect(r.downAtRisk.toString()).toBe(sol(1.2).toString());
+    expect(r.upStake.toString()).toBe(sol(3).toString());
+    expect(e.spare(pda.vault(round))).toBe(sol(8));
+    expect(e.position(round, a).atRisk.toString()).toBe(sol(0.5).toString());
+  });
+
+  it("enforces risk 5-100 in steps of 5 and a stake that puts something at risk", async () => {
+    const e = await Env.create();
+    const u = e.wallet();
+    const round = await e.createRound();
+    for (const risk of [0, 4, 7, 101, 105, 255]) {
+      await e.fails("InvalidRisk", u, e.ix.placeCall(u.publicKey, round, "up", sol(1), risk, null));
+    }
+    await e.fails("StakeTooSmall", u, e.ix.placeCall(u.publicKey, round, "up", 19n, 5, null));
+    await e.fails("StakeTooSmall", u, e.ix.placeCall(u.publicKey, round, "up", 0n, 100, null));
+  });
+
+  it("allows one position per wallet, on either side", async () => {
+    const e = await Env.create();
+    const u = e.wallet();
+    const round = await e.createRound();
+    await e.call(u, round, "up", sol(1), 50);
+    await e.fails("already in use", u, e.ix.placeCall(u.publicKey, round, "up", sol(1), 50, null));
+    await e.fails("already in use", u, e.ix.placeCall(u.publicKey, round, "down", sol(1), 50, null));
+  });
+
+  it("rejects calls from lock time on, even before the keeper locks", async () => {
+    const { e, round } = await mixedRound();
+    const late = e.wallet();
+    const place = () => e.ix.placeCall(late.publicKey, round, "up", sol(1), 50, null);
+    e.setTime(e.round(round).lockTs.toNumber());
+    await e.fails("CallsClosed", late, place());
+    await e.lock(round);
+    await e.fails("CallsClosed", late, place());
+    e.setTime(e.round(round).lockTs.toNumber() - 1);
+    await e.fails("CallsClosed", late, place());
+  });
+});
+
+describe("settlement", () => {
+  it("Up wins with mixed risk: winners split the losing at-risk pro rata", async () => {
+    const { e, round, a, b, c, d } = await mixedRound();
+    await e.lock(round, 100n);
+    await e.settle(round, 101n);
+    expect(e.round(round).status).toEqual({ upWon: {} });
+    // Losing pool 1.2 SOL; a and b each have 0.5 of the 1.0 SOL at risk.
+    expect(await e.claim(a, round)).toBe(sol(1.6));
+    expect(await e.claim(b, round)).toBe(sol(2.6));
+    expect(await e.claim(c, round)).toBe(0n);
+    expect(await e.claim(d, round)).toBe(sol(3.8));
+    expect(e.spare(pda.vault(round))).toBe(0n);
+    expect(e.round(round).owed.toNumber()).toBe(0);
+  });
+
+  it("Down wins with mixed risk", async () => {
+    const { e, round, a, b, c, d } = await mixedRound();
+    await e.lock(round, 100n);
+    await e.settle(round, 99n);
+    // Losing pool 1.0 SOL split 1.0 : 0.2
+    const [cWin, dWin] = [(sol(1) * sol(1)) / sol(1.2), (sol(0.2) * sol(1)) / sol(1.2)];
+    expect(await e.claim(d, round)).toBe(sol(4) + dWin);
+    expect(await e.claim(a, round)).toBe(sol(0.5));
+    expect(await e.claim(b, round)).toBe(sol(1.5));
+    const vaultBefore = e.spare(pda.boostVault());
+    expect(await e.claim(c, round)).toBe(sol(1) + cWin);
+    // 1 lamport of rounding goes to the boost vault with the last winner.
+    expect(sol(1) - cWin - dWin).toBe(1n);
+    expect(e.spare(pda.boostVault()) - vaultBefore).toBe(1n);
+    expect(e.spare(pda.vault(round))).toBe(0n);
+  });
+
+  it("flat price refunds everyone and counts nothing toward boost", async () => {
+    const { e, round, a, b, c, d } = await mixedRound();
+    await e.lock(round, 100n);
+    await e.settle(round, 100n);
+    expect(e.round(round).status).toEqual({ flat: {} });
+    expect(await e.claim(a, round)).toBe(sol(1));
+    expect(await e.claim(b, round)).toBe(sol(2));
+    expect(await e.claim(c, round)).toBe(sol(1));
+    expect(await e.claim(d, round)).toBe(sol(4));
+    expect(e.epoch(0).totalAtRisk.toNumber()).toBe(0);
+  });
+
+  it("only the keeper can lock or settle, on time, with a real price", async () => {
+    const { e, round, a } = await mixedRound();
+    await e.fails("TooEarly", e.keeper, e.ix.lockRound(e.keeper.publicKey, e.ref(round), 1n));
+    e.setTime(e.round(round).lockTs.toNumber());
+    await e.fails("Unauthorized", a, e.ix.lockRound(a.publicKey, e.ref(round), 1n));
+    await e.fails("InvalidPrice", e.keeper, e.ix.lockRound(e.keeper.publicKey, e.ref(round), 0n));
+    await e.lock(round, 100n);
+    await e.fails("TooEarly", e.keeper, e.ix.settleRound(e.keeper.publicKey, round, 0, 1n));
+    await e.fails("WrongStatus", a, e.ix.claim(a.publicKey, round));
+    e.setTime(e.round(round).endTs.toNumber());
+    await e.fails("Unauthorized", a, e.ix.settleRound(a.publicKey, round, 0, 1n));
+    await e.settle(round, 101n);
+    await e.fails("WrongStatus", e.keeper, e.ix.settleRound(e.keeper.publicKey, round, 0, 99n));
+  });
+});
+
+describe("claims", () => {
+  it("cannot be claimed twice", async () => {
+    const { e, round, a, c } = await mixedRound();
+    await e.lock(round, 100n);
+    await e.settle(round, 101n);
+    await e.claim(a, round);
+    await e.fails("AlreadyClaimed", a, e.ix.claim(a.publicKey, round));
+    await e.claim(c, round);
+    await e.fails("AlreadyClaimed", c, e.ix.claim(c.publicKey, round));
+  });
+
+  it("cannot claim someone else's position", async () => {
+    const { e, round, a, b } = await mixedRound();
+    await e.lock(round, 100n);
+    await e.settle(round, 101n);
+    const ix = await e.program.methods.claim().accountsStrict({
+      user: b.publicKey, round, vault: pda.vault(round), position: pda.position(round, a.publicKey),
+      boostVault: pda.boostVault(),
+    }).instruction();
+    await expect(e.send(b, ix)).rejects.toThrow("Unauthorized");
+  });
+
+  it("stays solvent for awkward amounts, with every leftover lamport in the boost vault", async () => {
+    const e = await Env.create();
+    const round = await e.createRound();
+    const ups = [[333_333_333n, 5], [1_000_000_007n, 35], [77_777_777n, 100], [12_345_679n, 65]] as const;
+    const downs = [[999_999_937n, 95], [500_000_003n, 15], [31n, 100]] as const;
+    const users: Keypair[] = [];
+    for (const [side, list] of [["up", ups], ["down", downs]] as const) {
+      for (const [stake, risk] of list) {
+        const u = e.wallet();
+        await e.call(u, round, side, stake, risk);
+        users.push(u);
+      }
+    }
+    const total = [...ups, ...downs].reduce((s, [stake]) => s + stake, 0n);
+    await e.lock(round, 5n);
+    await e.settle(round, 6n);
+    const boostBefore = e.spare(pda.boostVault());
+    let paid = 0n;
+    for (const u of users) paid += await e.claim(u, round);
+    expect(paid + e.spare(pda.boostVault()) - boostBefore).toBe(total);
+    expect(e.spare(pda.vault(round))).toBe(0n);
+  });
+});
+
+describe("cancelling", () => {
+  it("one-sided round: lock is refused, cancel refunds in full, next round can open", async () => {
+    const e = await Env.create();
+    const [a, b] = [e.wallet(), e.wallet()];
+    const round = await e.createRound();
+    await e.call(a, round, "up", sol(1), 50);
+    await e.call(b, round, "up", sol(3), 100);
+    await e.fails("NotCancellable", e.keeper, e.ix.cancelRound(e.keeper.publicKey, e.ref(round)));
+    e.setTime(e.round(round).lockTs.toNumber());
+    await e.fails("OneSided", e.keeper, e.ix.lockRound(e.keeper.publicKey, e.ref(round), 1n));
+    await e.cancel(round, a); // anyone can
+    expect(await e.claim(a, round)).toBe(sol(1));
+    expect(await e.claim(b, round)).toBe(sol(3));
+    await e.createRound(HOUR, 1);
+  });
+
+  it("two-sided round can't be cancelled while the keeper is on time", async () => {
+    const { e, round } = await mixedRound();
+    e.setTime(e.round(round).lockTs.toNumber() + DAY - 1);
+    await e.fails("NotCancellable", e.keeper, e.ix.cancelRound(e.keeper.publicKey, e.ref(round)));
+  });
+
+  it("anyone can refund a round never locked, 24h after lock time", async () => {
+    const { e, round, a, b, c, d } = await mixedRound();
+    e.setTime(e.round(round).lockTs.toNumber() + DAY);
+    await e.fails("TooLate", e.keeper, e.ix.lockRound(e.keeper.publicKey, e.ref(round), 1n));
+    await e.cancel(round, a);
+    for (const [u, stake] of [[a, 1], [b, 2], [c, 1], [d, 4]] as const) {
+      expect(await e.claim(u, round)).toBe(sol(stake));
+    }
+    await e.createRound(HOUR, 1);
+  });
+
+  it("anyone can refund a round never settled, 24h after end time", async () => {
+    const { e, round, a, c } = await mixedRound();
+    await e.lock(round);
+    e.setTime(e.round(round).endTs.toNumber() + DAY - 1);
+    await e.fails("NotCancellable", a, e.ix.cancelRound(a.publicKey, e.ref(round)));
+    e.advance(1);
+    await e.cancel(round, a);
+    expect(await e.claim(c, round)).toBe(sol(1));
+    await e.fails("WrongStatus", e.keeper, e.ix.settleRound(e.keeper.publicKey, round, 0, 1n));
+  });
+
+  it("cancelling an old locked round leaves the newer open round alone", async () => {
+    const { e, round } = await mixedRound();
+    await e.lock(round);
+    await e.createRound(HOUR, 1);
+    e.setTime(e.round(round).endTs.toNumber() + DAY);
+    await e.cancel(round);
+    await e.fails("RoundAlreadyOpen", e.keeper, e.ix.createRound(e.keeper.publicKey, e.mint, HOUR, 2));
+  });
+});
+
+describe("closing accounts", () => {
+  it("round closes only when nobody is owed; an unclaimed 100% loss doesn't block it", async () => {
+    const { e, round, a, b, c, d } = await mixedRound();
+    const close = () => e.ix.closeRound(e.keeper.publicKey, round, e.keeper.publicKey);
+    await e.fails("WrongStatus", e.keeper, close());
+    await e.lock(round, 100n);
+    await e.settle(round, 101n);
+    await e.claim(a, round);
+    await e.claim(b, round);
+    await e.fails("PayoutsOutstanding", e.keeper, close());
+    await e.claim(d, round);
+    await e.send(e.keeper, close());
+    expect(e.exists(round)).toBe(false);
+    expect(e.exists(pda.vault(round))).toBe(false);
+    // c lost everything and never claimed, but can still get the position rent back.
+    await e.send(c, e.ix.closePosition(c.publicKey, round));
+    expect(e.exists(pda.position(round, c.publicKey))).toBe(false);
+  });
+
+  it("position can't be closed while a payout is waiting", async () => {
+    const { e, round, a } = await mixedRound();
+    await e.fails("ClaimPayoutFirst", a, e.ix.closePosition(a.publicKey, round));
+    await e.lock(round, 100n);
+    await e.settle(round, 101n);
+    await e.fails("ClaimPayoutFirst", a, e.ix.closePosition(a.publicKey, round));
+    await e.claim(a, round);
+    await e.send(a, e.ix.closePosition(a.publicKey, round));
+    await e.fails("AccountNotInitialized", a, e.ix.claim(a.publicKey, round));
+  });
+
+  it("lamports sent straight to a round vault don't change payouts", async () => {
+    const { e, round, a } = await mixedRound();
+    await e.send(a, Promise.resolve(SystemProgram.transfer({
+      fromPubkey: a.publicKey, toPubkey: pda.vault(round), lamports: sol(1),
+    })));
+    await e.lock(round, 100n);
+    await e.settle(round, 101n);
+    expect(await e.claim(a, round)).toBe(sol(1.6));
+  });
+});

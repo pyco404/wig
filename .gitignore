@@ -1,0 +1,14 @@
+node_modules/
+target/
+.anchor/
+test-ledger/
+.next/
+dist/
+.env
+.env.*
+!.env.example
+*-keypair.json
+keys/
+*.tsbuildinfo
+next-env.d.ts
+e2e/shots/

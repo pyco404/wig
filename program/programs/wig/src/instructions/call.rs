@@ -1,0 +1,172 @@
+use crate::{constants::*, error::WigError, events::*, math::*, state::*};
+use anchor_lang::{prelude::*, system_program};
+use anchor_spl::token_interface::TokenAccount;
+
+/// $WIG held in the given account, valued in lamports. No account means no $WIG.
+pub fn user_wig_value(
+    config: &Config,
+    user: &Pubkey,
+    account: Option<&InterfaceAccount<TokenAccount>>,
+) -> Result<u64> {
+    let Some(account) = account else { return Ok(0) };
+    require!(account.owner == *user && account.mint == config.wig_mint, WigError::InvalidWigAccount);
+    wig_value(account.amount, config.wig_price, config.wig_decimals)
+}
+
+/// Moves lamports out of a program-owned account, never touching its rent.
+pub fn pay_from(vault: &AccountInfo, to: &AccountInfo, amount: u64) -> Result<()> {
+    let rent = Rent::get()?.minimum_balance(vault.data_len());
+    let left = sub(vault.lamports(), amount)?;
+    require!(left >= rent, WigError::InsufficientVault);
+    vault.sub_lamports(amount)?;
+    to.add_lamports(amount)?;
+    Ok(())
+}
+
+#[derive(Accounts)]
+pub struct PlaceCall<'info> {
+    #[account(mut)]
+    pub user: Signer<'info>,
+    #[account(seeds = [CONFIG_SEED], bump = config.bump)]
+    pub config: Account<'info, Config>,
+    #[account(mut)]
+    pub round: Account<'info, Round>,
+    #[account(mut, seeds = [VAULT_SEED, round.key().as_ref()], bump = round.vault_bump)]
+    pub vault: Account<'info, RoundVault>,
+    #[account(
+        init, payer = user, space = 8 + Position::INIT_SPACE,
+        seeds = [POSITION_SEED, round.key().as_ref(), user.key().as_ref()], bump
+    )]
+    pub position: Account<'info, Position>,
+    pub wig_account: Option<InterfaceAccount<'info, TokenAccount>>,
+    pub system_program: Program<'info, System>,
+}
+
+pub fn place_call(ctx: Context<PlaceCall>, side: Side, stake: u64, risk: u8) -> Result<()> {
+    let now = Clock::get()?.unix_timestamp;
+    let config = &ctx.accounts.config;
+    let user = ctx.accounts.user.key();
+    let round_key = ctx.accounts.round.key();
+
+    require!(
+        risk >= config.min_risk && risk <= config.max_risk && risk % RISK_STEP == 0,
+        WigError::InvalidRisk
+    );
+    let at_risk = mul_div(stake, risk as u64, 100)?;
+    require!(at_risk > 0, WigError::StakeTooSmall);
+    let wig = user_wig_value(config, &user, ctx.accounts.wig_account.as_ref())?;
+    let eligible_at_risk = at_risk.min(wig);
+
+    let round: &mut Round = &mut ctx.accounts.round;
+    require!(round.status == RoundStatus::Open && now < round.lock_ts, WigError::CallsClosed);
+    let (side_stake, side_risk, side_eligible, side_count) = match side {
+        Side::Up => (&mut round.up_stake, &mut round.up_at_risk, &mut round.up_eligible, &mut round.up_count),
+        Side::Down => {
+            (&mut round.down_stake, &mut round.down_at_risk, &mut round.down_eligible, &mut round.down_count)
+        }
+    };
+    *side_stake = add(*side_stake, stake)?;
+    *side_risk = add(*side_risk, at_risk)?;
+    *side_eligible = add(*side_eligible, eligible_at_risk)?;
+    *side_count = side_count.checked_add(1).ok_or(WigError::MathOverflow)?;
+    round.owed = add(round.owed, stake)?;
+
+    ctx.accounts.position.set_inner(Position {
+        round: round_key,
+        user,
+        stake,
+        at_risk,
+        eligible_at_risk,
+        payout: 0,
+        boost_paid: 0,
+        boost_epoch: None,
+        placed_ts: now,
+        side,
+        risk,
+        claimed: false,
+        boost_claimed: false,
+        bump: ctx.bumps.position,
+    });
+
+    system_program::transfer(
+        CpiContext::new(
+            ctx.accounts.system_program.to_account_info(),
+            system_program::Transfer {
+                from: ctx.accounts.user.to_account_info(),
+                to: ctx.accounts.vault.to_account_info(),
+            },
+        ),
+        stake,
+    )?;
+    emit!(CallPlaced { round: round_key, user, side, stake, at_risk });
+    Ok(())
+}
+
+#[derive(Accounts)]
+pub struct Claim<'info> {
+    #[account(mut)]
+    pub user: Signer<'info>,
+    #[account(mut)]
+    pub round: Account<'info, Round>,
+    #[account(mut, seeds = [VAULT_SEED, round.key().as_ref()], bump = round.vault_bump)]
+    pub vault: Account<'info, RoundVault>,
+    #[account(mut, has_one = round, has_one = user @ WigError::Unauthorized)]
+    pub position: Account<'info, Position>,
+    #[account(mut, seeds = [BOOST_VAULT_SEED], bump = boost_vault.bump)]
+    pub boost_vault: Account<'info, BoostVault>,
+}
+
+pub fn claim(ctx: Context<Claim>) -> Result<()> {
+    let round = &mut ctx.accounts.round;
+    let position = &mut ctx.accounts.position;
+    require!(round.is_final(), WigError::WrongStatus);
+    require!(!position.claimed, WigError::AlreadyClaimed);
+
+    let vault = ctx.accounts.vault.to_account_info();
+    let mut dust = 0;
+    let payout = match round.winning_side() {
+        None => position.stake,
+        Some(winner) if winner == position.side => {
+            let pool = round.at_risk(winner.other());
+            let winnings = mul_div(position.at_risk, pool, round.at_risk(winner))?;
+            round.winnings_paid = add(round.winnings_paid, winnings)?;
+            round.winners_claimed = round.winners_claimed.checked_add(1).ok_or(WigError::MathOverflow)?;
+            position.boost_epoch = round.boost_epoch;
+            // Rounding dust is only known once every winner has been paid.
+            if round.winners_claimed == round.count(winner) {
+                dust = sub(pool, round.winnings_paid)?;
+            }
+            add(position.stake, winnings)?
+        }
+        Some(_) => sub(position.stake, position.at_risk)?,
+    };
+
+    position.claimed = true;
+    position.payout = payout;
+    // A loser's at-risk stays in `owed`: it is paid out as winnings and dust.
+    round.owed = sub(round.owed, add(payout, dust)?)?;
+    pay_from(&vault, &ctx.accounts.user.to_account_info(), payout)?;
+    if dust > 0 {
+        pay_from(&vault, &ctx.accounts.boost_vault.to_account_info(), dust)?;
+    }
+    emit!(Claimed { round: position.round, user: position.user, payout });
+    Ok(())
+}
+
+#[derive(Accounts)]
+pub struct ClosePosition<'info> {
+    #[account(mut)]
+    pub user: Signer<'info>,
+    #[account(mut, close = user, has_one = user @ WigError::Unauthorized)]
+    pub position: Account<'info, Position>,
+    /// CHECK: may already be closed, which is only possible when it owes nothing.
+    #[account(address = position.round)]
+    pub round: UncheckedAccount<'info>,
+}
+
+/// Returns the position's rent. Closing before claiming boost gives the boost up.
+pub fn close_position(ctx: Context<ClosePosition>) -> Result<()> {
+    let round_closed = ctx.accounts.round.owner != &crate::ID;
+    require!(ctx.accounts.position.claimed || round_closed, WigError::ClaimPayoutFirst);
+    Ok(())
+}

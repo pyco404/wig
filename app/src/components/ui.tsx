@@ -1,0 +1,44 @@
+"use client";
+import { useState, type ReactNode } from "react";
+import type { SideName } from "@wig/client";
+import type { Token } from "@/lib/types";
+
+export function Avatar({ token, size = 36 }: { token?: Token; size?: number }) {
+  const [broken, setBroken] = useState<string | null>(null);
+  const style = { width: size, height: size };
+  return token?.icon && broken !== token.icon ? (
+    // eslint-disable-next-line @next/next/no-img-element -- icons come from arbitrary hosts
+    <img src={token.icon} alt="" style={style} onError={() => setBroken(token.icon)} className="shrink-0 rounded-full bg-line object-cover" />
+  ) : (
+    <span aria-hidden style={style} className="grid shrink-0 place-items-center rounded-full bg-line font-head text-sm font-bold text-muted">
+      {token?.symbol[0]?.toUpperCase() ?? "?"}
+    </span>
+  );
+}
+
+export const SideTag = ({ side }: { side: SideName }) => (
+  <span className="inline-flex items-center gap-1.5">
+    <span aria-hidden className={`size-2 rounded-full ${side === "up" ? "bg-up" : "bg-down"}`} />
+    {side === "up" ? "↑ Up" : "↓ Down"}
+  </span>
+);
+
+/** Status or error line under a form. */
+export const Notice = ({ children, error }: { children: ReactNode; error?: boolean }) => (
+  <p role={error ? "alert" : "status"} className="flex gap-2 text-sm">
+    <span aria-hidden className={error ? "text-down" : "text-up"}>{error ? "✕" : "✓"}</span>
+    <span>{children}</span>
+  </p>
+);
+
+export const Empty = ({ children }: { children: ReactNode }) => (
+  <p className="px-4 py-8 text-center text-sm text-muted">{children}</p>
+);
+
+export const Page = ({ title, intro, children }: { title: string; intro: string; children: ReactNode }) => (
+  <main className="mx-auto max-w-[1100px] space-y-4 px-4 py-6">
+    <h1 className="text-3xl font-bold">{title}</h1>
+    <p className="max-w-[65ch] text-muted">{intro}</p>
+    {children}
+  </main>
+);

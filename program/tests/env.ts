@@ -1,0 +1,183 @@
+import { readFileSync } from "node:fs";
+import * as anchor from "@coral-xyz/anchor";
+import { AccountLayout, MintLayout, TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import { Keypair, PublicKey, Transaction, type Connection, type TransactionInstruction } from "@solana/web3.js";
+import { address, getTransactionDecoder, lamports as toLamports } from "@solana/kit";
+import { FailedTransactionMetadata, LiteSVM } from "litesvm";
+import { expect } from "vitest";
+import { getProgram, instructions, LAMPORTS, pda, PROGRAM_ID, wigAta, type SideName, type Wig } from "@wig/client";
+
+const addr = (k: PublicKey) => address(k.toBase58());
+const LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
+export const sol = (n: number) => BigInt(Math.round(n * LAMPORTS));
+export const HOUR = 3600;
+export const DAY = 86400;
+
+/** A fresh chain with the program deployed and configured, and a clock the test controls. */
+export class Env {
+  svm = new LiteSVM();
+  program = getProgram(null as unknown as Connection);
+  ix = instructions(this.program);
+  admin = this.wallet();
+  keeper = this.wallet();
+  wigMint = Keypair.generate().publicKey;
+  mint = Keypair.generate().publicKey;
+
+  static async create({ init = true } = {}) {
+    const e = new Env();
+    e.setTime(1_800_000_000);
+    e.deploy();
+    e.setAccount(e.wigMint, TOKEN_PROGRAM_ID, e.encodeMint());
+    if (init) {
+      await e.send(e.admin, e.ix.initConfig(e.admin.publicKey, e.keeper.publicKey, e.wigMint));
+      // 1 WIG = 1000 lamports, so 1M WIG = 1 SOL
+      await e.send(e.keeper, e.ix.setWigPrice(e.keeper.publicKey, 1_000_000_000n));
+    }
+    return e;
+  }
+
+  /** Installed the way a real upgradeable deploy looks, because init_config checks the upgrade authority. */
+  private deploy() {
+    const elf = readFileSync(new URL("../target/deploy/wig.so", import.meta.url));
+    const header = Buffer.alloc(45);
+    header.writeUInt32LE(3, 0);
+    header.writeUInt8(1, 12);
+    this.admin.publicKey.toBuffer().copy(header, 13);
+    this.setAccount(pda.programData(), LOADER, Buffer.concat([header, elf]));
+    const program = Buffer.alloc(36);
+    program.writeUInt32LE(2, 0);
+    pda.programData().toBuffer().copy(program, 4);
+    this.setAccount(PROGRAM_ID, LOADER, program, true);
+  }
+
+  private encodeMint() {
+    const data = Buffer.alloc(MintLayout.span);
+    MintLayout.encode({
+      mintAuthorityOption: 0, mintAuthority: PublicKey.default, supply: 10n ** 15n, decimals: 6,
+      isInitialized: true, freezeAuthorityOption: 0, freezeAuthority: PublicKey.default,
+    }, data);
+    return data;
+  }
+
+  private rent = (space: number) => this.svm.minimumBalanceForRentExemption(BigInt(space));
+
+  /** Writes an account directly, holding exactly its rent. */
+  private setAccount(key: PublicKey, owner: PublicKey, data: Uint8Array, executable = false) {
+    this.svm.setAccount({
+      address: addr(key), data: new Uint8Array(data), executable, lamports: toLamports(this.rent(data.length)),
+      programAddress: addr(owner), space: BigInt(data.length),
+    });
+  }
+
+  private read(key: PublicKey) {
+    const a = this.svm.getAccount(addr(key));
+    return a.exists && a.lamports > 0n ? a : null;
+  }
+
+  wallet(balance = 100): Keypair {
+    const k = Keypair.generate();
+    this.svm.airdrop(addr(k.publicKey), toLamports(sol(balance)));
+    return k;
+  }
+
+  /** Sets a wallet's $WIG balance in whole tokens and returns the token account. */
+  setWig(user: PublicKey, whole: number, mint = this.wigMint): PublicKey {
+    const data = Buffer.alloc(AccountLayout.span);
+    AccountLayout.encode({
+      mint, owner: user, amount: BigInt(whole) * 1_000_000n, delegateOption: 0, delegate: PublicKey.default,
+      state: 1, isNativeOption: 0, isNative: 0n, delegatedAmount: 0n, closeAuthorityOption: 0,
+      closeAuthority: PublicKey.default,
+    }, data);
+    const key = wigAta(mint, user, TOKEN_PROGRAM_ID);
+    this.setAccount(key, TOKEN_PROGRAM_ID, data);
+    return key;
+  }
+
+  now = () => Number(this.svm.getClock().unixTimestamp);
+  setTime(ts: number) {
+    const c = this.svm.getClock();
+    c.unixTimestamp = BigInt(ts);
+    this.svm.setClock(c);
+  }
+  advance = (s: number) => this.setTime(this.now() + s);
+  balance = (k: PublicKey): bigint => this.svm.getBalance(addr(k)) ?? 0n;
+
+  async send(signer: Keypair, ...ixs: (TransactionInstruction | Promise<TransactionInstruction>)[]) {
+    this.svm.expireBlockhash();
+    const tx = new Transaction().add(...(await Promise.all(ixs)));
+    tx.recentBlockhash = this.svm.latestBlockhash();
+    tx.feePayer = signer.publicKey;
+    tx.sign(signer);
+    const res = this.svm.sendTransaction(getTransactionDecoder().decode(tx.serialize()));
+    if (res instanceof FailedTransactionMetadata) {
+      throw new Error(`${res.err()}\n${res.meta().logs().join("\n")}`);
+    }
+    return res;
+  }
+
+  async fails(error: string | RegExp, signer: Keypair, ...ixs: Promise<TransactionInstruction>[]) {
+    await expect(this.send(signer, ...ixs)).rejects.toThrow(error);
+  }
+
+  private decode<T>(name: string, key: PublicKey): T {
+    const acc = this.read(key);
+    if (!acc) throw new Error(`${name} ${key} does not exist`);
+    return this.program.coder.accounts.decode(name, Buffer.from(acc.data));
+  }
+  round = (k: PublicKey) => this.decode<anchor.IdlAccounts<Wig>["round"]>("round", k);
+  position = (r: PublicKey, u: Keypair) =>
+    this.decode<anchor.IdlAccounts<Wig>["position"]>("position", pda.position(r, u.publicKey));
+  epoch = (id: number) =>
+    this.decode<anchor.IdlAccounts<Wig>["boostEpoch"]>("boostEpoch", pda.epoch(id));
+  boostVault = () =>
+    this.decode<anchor.IdlAccounts<Wig>["boostVault"]>("boostVault", pda.boostVault());
+  exists = (k: PublicKey) => this.read(k) !== null;
+  /** Lamports above rent. */
+  spare(k: PublicKey) {
+    const a = this.read(k)!;
+    return a.lamports - this.rent(a.data.length);
+  }
+
+  // ---- round shortcuts ----
+  async createRound(duration = HOUR, id = 0, mint = this.mint) {
+    await this.send(this.keeper, this.ix.createRound(this.keeper.publicKey, mint, duration, id));
+    return pda.round(mint, duration, id);
+  }
+  call(user: Keypair, round: PublicKey, side: SideName, stake: bigint, risk: number, wig: PublicKey | null = null) {
+    return this.send(user, this.ix.placeCall(user.publicKey, round, side, stake, risk, wig));
+  }
+  ref(key: PublicKey) {
+    const r = this.round(key);
+    return { key, mint: r.mint, duration: r.duration.toNumber() };
+  }
+  async lock(round: PublicKey, price = 1_000_000n) {
+    this.setTime(Math.max(this.now(), this.round(round).lockTs.toNumber()));
+    await this.send(this.keeper, this.ix.lockRound(this.keeper.publicKey, this.ref(round), price));
+  }
+  async settle(round: PublicKey, price: bigint) {
+    this.setTime(Math.max(this.now(), this.round(round).endTs.toNumber()));
+    const id = this.boostVault().currentEpoch.toNumber();
+    await this.send(this.keeper, this.ix.settleRound(this.keeper.publicKey, round, id, price));
+  }
+  cancel(round: PublicKey, signer = this.keeper) {
+    return this.send(signer, this.ix.cancelRound(signer.publicKey, this.ref(round)));
+  }
+  /** Claims and returns what the wallet received, before the network fee. */
+  async claim(user: Keypair, round: PublicKey): Promise<bigint> {
+    const before = this.balance(user.publicKey);
+    await this.send(user, this.ix.claim(user.publicKey, round));
+    return this.balance(user.publicKey) - before + FEE;
+  }
+  async claimBoost(user: Keypair, round: PublicKey, epoch: number, wig: PublicKey | null): Promise<bigint> {
+    const before = this.balance(user.publicKey);
+    await this.send(user, this.ix.claimBoost(user.publicKey, round, epoch, wig));
+    return this.balance(user.publicKey) - before + FEE;
+  }
+  async closeAndFund(id: number) {
+    this.setTime(Math.max(this.now(), this.epoch(id).endTs.toNumber()));
+    await this.send(this.keeper, this.ix.closeEpoch(this.keeper.publicKey, id));
+    await this.send(this.keeper, this.ix.fundEpoch(this.keeper.publicKey, id));
+  }
+}
+
+const FEE = 5000n;

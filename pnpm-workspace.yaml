@@ -1,0 +1,11 @@
+packages:
+  - program
+  - program/client
+  - keeper
+  - app
+# None of these need their install scripts: they fall back to prebuilt or pure JS code.
+allowBuilds:
+  bigint-buffer: false
+  bufferutil: false
+  esbuild: false
+  utf-8-validate: false

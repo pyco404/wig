@@ -1,0 +1,206 @@
+"use client";
+import { useConnection, useWallet } from "@solana/wallet-adapter-react";
+import { PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  findWigAccount, getProgram, idl, instructions, pda, positionFilters, PRICE_SCALE, variant, WIG_PRICE_SCALE,
+  type EpochAccount, type PositionAccount, type RoundAccount, type SideName, type StatusName,
+} from "@wig/client";
+import { useEffect, useMemo, useState } from "react";
+import type { Epoch, Position, Round, Token } from "./types";
+
+type BNish = { toString(): string };
+const big = (v: BNish) => BigInt(v.toString());
+const n = (v: BNish) => Number(v.toString());
+
+const toRound = (key: PublicKey, a: RoundAccount): Round => ({
+  key: key.toBase58(), mint: a.mint.toBase58(), duration: n(a.duration), id: n(a.id),
+  status: variant<StatusName>(a.status), openTs: n(a.openTs), lockTs: n(a.lockTs), endTs: n(a.endTs),
+  settledTs: n(a.settledTs), startPrice: n(a.startPrice) / PRICE_SCALE, endPrice: n(a.endPrice) / PRICE_SCALE,
+  atRisk: { up: big(a.upAtRisk), down: big(a.downAtRisk) }, count: { up: a.upCount, down: a.downCount },
+  owed: big(a.owed), boostEpoch: a.boostEpoch ? n(a.boostEpoch) : null,
+});
+const toPosition = (key: PublicKey, a: PositionAccount): Position => ({
+  key: key.toBase58(), round: a.round.toBase58(), user: a.user.toBase58(), side: variant<SideName>(a.side),
+  stake: big(a.stake), atRisk: big(a.atRisk), eligible: big(a.eligibleAtRisk), risk: a.risk, claimed: a.claimed,
+  payout: big(a.payout), boostEpoch: a.boostEpoch ? n(a.boostEpoch) : null, boostClaimed: a.boostClaimed,
+  boostPaid: big(a.boostPaid), placedTs: n(a.placedTs),
+});
+const toEpoch = (a: EpochAccount): Epoch => ({
+  id: n(a.id), endTs: n(a.endTs), totalAtRisk: big(a.totalAtRisk), pot: big(a.pot), funded: a.funded,
+  expired: a.expired, claimDeadline: n(a.claimDeadline),
+});
+
+export function useProgram() {
+  const { connection } = useConnection();
+  return useMemo(() => {
+    const program = getProgram(connection);
+    return { connection, program, ix: instructions(program) };
+  }, [connection]);
+}
+
+export function useRounds() {
+  const { program } = useProgram();
+  return useQuery({
+    queryKey: ["rounds"],
+    queryFn: async () => (await program.account.round.all()).map((r) => toRound(r.publicKey, r.account)),
+    refetchInterval: 10_000,
+  });
+}
+
+/** All positions, or only those of one round or one wallet. Pass null to wait. */
+export function usePositions(by: { round: string } | { user: string } | "all" | null) {
+  const { program } = useProgram();
+  return useQuery({
+    queryKey: ["positions", by],
+    enabled: by !== null,
+    queryFn: async () => {
+      const filters =
+        by === "all" || by === null ? []
+        : "round" in by ? [positionFilters.round(new PublicKey(by.round))]
+        : [positionFilters.user(new PublicKey(by.user))];
+      return (await program.account.position.all(filters)).map((p) => toPosition(p.publicKey, p.account));
+    },
+    refetchInterval: by === "all" ? 60_000 : 10_000,
+  });
+}
+
+export function useBoost() {
+  const { connection, program } = useProgram();
+  return useQuery({
+    queryKey: ["boost"],
+    queryFn: async () => {
+      const [config, vaultInfo] = await Promise.all([
+        program.account.config.fetch(pda.config()), connection.getAccountInfo(pda.boostVault()),
+      ]);
+      const vault = program.coder.accounts.decode("boostVault", vaultInfo!.data);
+      const current = n(vault.currentEpoch);
+      const rent = await connection.getMinimumBalanceForRentExemption(vaultInfo!.data.length);
+      const ids = Array.from({ length: 10 }, (_, i) => current - i).filter((id) => id >= 0);
+      const epochs = (await program.account.boostEpoch.fetchMultiple(ids.map((id) => pda.epoch(id)))).flatMap((e) =>
+        e ? [toEpoch(e)] : []);
+      const free = BigInt(vaultInfo!.lamports) - BigInt(rent) - big(vault.reserved);
+      return {
+        pot: free > 0n ? free : 0n,
+        epoch: epochs[0],
+        epochs,
+        wigMint: config.wigMint.toBase58(),
+        /** Lamports per whole $WIG. */
+        wigPrice: n(config.wigPrice) / WIG_PRICE_SCALE,
+        wigPriceRaw: big(config.wigPrice),
+        wigDecimals: config.wigDecimals,
+      };
+    },
+    refetchInterval: 15_000,
+  });
+}
+
+/** The connected wallet's $WIG: token account, whole-token balance and value in lamports. */
+export function useWig() {
+  const { publicKey } = useWallet();
+  const { connection } = useProgram();
+  const boost = useBoost().data;
+  return useQuery({
+    queryKey: ["wig", publicKey?.toBase58(), boost?.wigMint, boost?.wigPriceRaw.toString()],
+    enabled: !!publicKey && !!boost,
+    queryFn: async () => {
+      const acc = await findWigAccount(connection, new PublicKey(boost!.wigMint), publicKey!);
+      const amount = acc?.amount ?? 0n;
+      const unit = 10n ** BigInt(boost!.wigDecimals);
+      return {
+        address: acc?.address ?? null,
+        whole: Number(amount) / Number(unit),
+        value: (amount * boost!.wigPriceRaw) / (unit * BigInt(WIG_PRICE_SCALE)),
+      };
+    },
+    refetchInterval: 30_000,
+  });
+}
+
+export function useBalance() {
+  const { publicKey } = useWallet();
+  const { connection } = useProgram();
+  return useQuery({
+    queryKey: ["balance", publicKey?.toBase58()],
+    enabled: !!publicKey,
+    queryFn: async () => BigInt(await connection.getBalance(publicKey!)),
+    refetchInterval: 15_000,
+  });
+}
+
+async function api<T>(url: string): Promise<T> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? `HTTP ${res.status}`);
+  return res.json();
+}
+
+export function useTokens(mints: string[]) {
+  const list = useMemo(() => [...new Set(mints)].sort().slice(0, 100).join(","), [mints]);
+  return useQuery({
+    queryKey: ["tokens", list],
+    enabled: list !== "",
+    queryFn: async () => new Map((await api<Token[]>(`/api/tokens?mints=${list}`)).map((t) => [t.mint, t])),
+    refetchInterval: 30_000,
+    placeholderData: (old) => old,
+  });
+}
+
+export function useChart(mint: string | null, duration: number) {
+  return useQuery({
+    queryKey: ["chart", mint, duration],
+    enabled: !!mint,
+    queryFn: () => api<{ t: number; p: number }[]>(`/api/chart?mint=${mint}&duration=${duration}`),
+    refetchInterval: 60_000,
+  });
+}
+
+/** Seconds since the epoch, ticking. Zero until mounted, so server and client markup match. */
+export function useNow(): number {
+  const [now, setNow] = useState(0);
+  useEffect(() => {
+    const tick = () => setNow(Math.floor(Date.now() / 1000));
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, []);
+  return now;
+}
+
+function explain(e: unknown, logs: string[] = []): string {
+  const text = [(e as Error)?.message ?? String(e), ...logs].join("\n");
+  const code = /custom program error: 0x([0-9a-f]+)/i.exec(text)?.[1] ?? null;
+  const known = code !== null && idl.errors.find((x) => x.code === parseInt(code, 16));
+  if (known) return `${known.msg}.`;
+  if (/reject|denied|cancel/i.test(text)) return "You cancelled the transaction in your wallet.";
+  if (/insufficient|debit an account/i.test(text)) return "Not enough SOL for this and the network fee.";
+  if (/already in use/i.test(text)) return "You already have a call in this round.";
+  if (/block height exceeded|expired/i.test(text)) return "The network was too slow and the transaction expired. Try again.";
+  return text.split("\n")[0] || "The transaction failed.";
+}
+
+/** Builds, simulates, sends and confirms a transaction, then refreshes on-chain data. */
+export function useSend() {
+  const { connection } = useConnection();
+  const { publicKey, sendTransaction } = useWallet();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (ixs: Promise<TransactionInstruction>[]) => {
+      if (!publicKey) throw new Error("Connect a wallet first.");
+      const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
+      const tx = new Transaction({ feePayer: publicKey, blockhash, lastValidBlockHeight }).add(...(await Promise.all(ixs)));
+      // Simulating first turns program errors into a readable message before the wallet opens.
+      const sim = await connection.simulateTransaction(tx);
+      if (sim.value.err) throw new Error(explain(JSON.stringify(sim.value.err), sim.value.logs ?? []));
+      try {
+        const signature = await sendTransaction(tx, connection);
+        const { value } = await connection.confirmTransaction({ signature, blockhash, lastValidBlockHeight }, "confirmed");
+        if (value.err) throw new Error(JSON.stringify(value.err));
+        return signature;
+      } catch (e) {
+        throw new Error(explain(e));
+      }
+    },
+    onSettled: () =>
+      Promise.all(["rounds", "positions", "boost", "wig", "balance"].map((k) => client.invalidateQueries({ queryKey: [k] }))),
+  });
+}

@@ -1,0 +1,25 @@
+{
+  "name": "@wig/keeper",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "setup": "tsx src/setup.ts",
+    "prices": "tsx src/check-prices.ts",
+    "typecheck": "tsc -p .",
+    "test": "vitest run",
+    "e2e": "tsx e2e/localnet.ts"
+  },
+  "dependencies": {
+    "@coral-xyz/anchor": "0.32.1",
+    "@solana/spl-token": "^0.4.13",
+    "@solana/web3.js": "^1.98.4",
+    "@wig/client": "workspace:*",
+    "tsx": "^4.20.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  }
+}

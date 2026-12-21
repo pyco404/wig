@@ -1,0 +1,43 @@
+import { existsSync, readFileSync } from "node:fs";
+import { Keypair } from "@solana/web3.js";
+
+if (existsSync(".env")) process.loadEnvFile(".env");
+
+const str = (name: string, fallback?: string): string => {
+  const v = process.env[name] || fallback;
+  if (v === undefined) throw new Error(`Missing env var ${name}`);
+  return v;
+};
+const num = (name: string, fallback: number): number => {
+  const v = Number(process.env[name] || fallback);
+  if (!Number.isFinite(v)) throw new Error(`Env var ${name} must be a number`);
+  return v;
+};
+
+export const config = {
+  rpcUrl: str("RPC_URL", "https://api.devnet.solana.com"),
+  priceRpcUrl: str("PRICE_RPC_URL", "https://api.mainnet-beta.solana.com"),
+  wigPriceMint: process.env.WIG_PRICE_MINT || null,
+  wigPriceSol: num("WIG_PRICE_SOL", 0),
+  maxTokens: num("MAX_TOKENS", 10),
+  minAgeMinutes: num("MIN_AGE_MINUTES", 30),
+  minLiquiditySol: num("MIN_LIQUIDITY_SOL", 50),
+  durations: str("DURATIONS_SECONDS", "3600,14400,86400,604800,2592000").split(",").map(Number),
+  twapWindow: num("TWAP_WINDOW_SECONDS", 300),
+  sampleSeconds: num("SAMPLE_SECONDS", 10),
+  maxDeviation: num("MAX_SOURCE_DEVIATION", 0.1),
+  retentionDays: num("ROUND_RETENTION_DAYS", 30),
+  dbPath: str("DB_PATH", "./keeper.db"),
+  jupiterApiKey: process.env.JUPITER_API_KEY || null,
+};
+
+export function loadKeypair(path = str("KEEPER_KEYPAIR")): Keypair {
+  return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(path, "utf8"))));
+}
+
+/** The MVP must never touch mainnet with a signer. */
+export async function assertNotMainnet(connection: { getGenesisHash(): Promise<string> }) {
+  if ((await connection.getGenesisHash()) === "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d") {
+    throw new Error("RPC_URL points at mainnet. This build only runs on devnet or localnet.");
+  }
+}
