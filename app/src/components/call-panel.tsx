@@ -91,8 +91,8 @@ export function CallPanel({ round, symbol }: { round: Round | null; symbol: stri
             </div>
             <input id="risk" type="range" min={5} max={100} step={5} value={risk} onChange={(e) => setRisk(+e.target.value)}
               aria-valuetext={`${risk}% of stake`} className="risk" style={{ ["--fill" as string]: `${((risk - 5) / 95) * 100}%` }} />
-            <div className="grid grid-cols-4 gap-2">
-              {[5, 25, 50, 100].map((r) => (
+            <div className="grid grid-cols-5 gap-2">
+              {[5, 25, 50, 75, 100].map((r) => (
                 <button key={r} onClick={() => setRisk(r)} aria-pressed={risk === r}
                   className={`btn num rounded-full px-0 text-sm ${risk === r ? "border border-accent text-accent" : "border border-line text-muted hover:text-ink"}`}>{r}%</button>
               ))}
