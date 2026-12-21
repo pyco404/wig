@@ -3,7 +3,7 @@ import {
   ComputeBudgetProgram, PublicKey, SYSVAR_CLOCK_PUBKEY, Transaction, type Connection, type Keypair,
   type TransactionInstruction,
 } from "@solana/web3.js";
-import { getProgram, instructions, pda, positionFilters, roundFilters, variant, type RoundAccount, type StatusName, tokenAmount, wigAta } from "@wig/client";
+import { confirm, getProgram, instructions, pda, positionFilters, roundFilters, variant, type RoundAccount, type StatusName, tokenAmount, wigAta } from "@wig/client";
 
 /** Token accounts start with mint (32 bytes), owner (32), amount (8). */
 const OWNER_AND_AMOUNT = { offset: 32, length: 40 };
@@ -104,8 +104,7 @@ export class Chain {
     );
     tx.sign(this.signer);
     const signature = await this.connection.sendRawTransaction(tx.serialize());
-    const { value } = await this.connection.confirmTransaction({ signature, blockhash, lastValidBlockHeight }, "confirmed");
-    if (value.err) throw new Error(`${signature} failed: ${JSON.stringify(value.err)}`);
+    await confirm(this.connection, signature, lastValidBlockHeight);
     return signature;
   }
 }

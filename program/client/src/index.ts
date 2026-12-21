@@ -88,6 +88,35 @@ export async function findWigAccount(connection: Connection, mint: PublicKey, us
   return i < 0 ? null : { address: keys[i], tokenProgram: programs[i], amount: tokenAmount(infos[i]!.data) };
 }
 
+/**
+ * Waits until a sent transaction is confirmed, by polling. Connection.confirmTransaction isn't used because its
+ * background status check throws outside the caller's reach when the RPC rate-limits it, which ends a Node process.
+ */
+export async function confirm(connection: Connection, signature: string, lastValidBlockHeight: number): Promise<void> {
+  const landed = async () => {
+    const status = (await connection.getSignatureStatuses([signature])).value[0];
+    if (status?.err) throw new TransactionFailed(`${signature} failed: ${JSON.stringify(status.err)}`);
+    return status?.confirmationStatus === "confirmed" || status?.confirmationStatus === "finalized";
+  };
+  const giveUp = Date.now() + 120_000;
+  for (let i = 1; Date.now() < giveUp; i++) {
+    try {
+      if (await landed()) return;
+      // Its blockhash lapsed, so it can't land any more. Look once more in case it just did.
+      if (i % 5 === 0 && (await connection.getBlockHeight("confirmed")) > lastValidBlockHeight) {
+        if (await landed()) return;
+        throw new TransactionFailed(`${signature} expired: block height exceeded`);
+      }
+    } catch (e) {
+      // A failed status request says nothing about the transaction.
+      if (e instanceof TransactionFailed) throw e;
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error(`Couldn't confirm ${signature} in time. It may still have gone through.`);
+}
+class TransactionFailed extends Error {}
+
 type Ref = { key: PublicKey; mint: PublicKey; duration: number };
 const system = SystemProgram.programId;
 const lamports = (v: bigint | number) => new BN(v.toString());

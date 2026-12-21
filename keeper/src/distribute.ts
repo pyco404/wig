@@ -4,10 +4,10 @@ import { Connection } from "@solana/web3.js";
 import { Chain } from "./chain";
 import { assertNotMainnet, config, loadKeypair } from "./config";
 import { Distributor } from "./distributor";
-import { retryFetch } from "./http";
+import { pacedFetch } from "./http";
 import { JupiterSwapper, TestSwapper } from "./swap";
 
-const connection = new Connection(config.rpcUrl, { commitment: "confirmed", fetch: retryFetch as typeof fetch });
+const connection = new Connection(config.rpcUrl, { commitment: "confirmed", fetch: pacedFetch(config.rpcPerSecond) as typeof fetch, disableRetryOnRateLimit: true });
 await assertNotMainnet(connection);
 const wallet = loadKeypair(process.env.DISTRIBUTION_KEYPAIR || "../keys/distribution-keypair.json");
 const chain = new Chain(connection, wallet);

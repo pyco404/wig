@@ -1,3 +1,5 @@
+import { confirm } from "@wig/client";
+import { pacedFetch } from "../src/http";
 import { changes, HoldingStore, minimums, type Snapshot } from "../src/holdings";
 import * as anchor from "@coral-xyz/anchor";
 import type { RoundAccount } from "@wig/client";
@@ -209,4 +211,57 @@ describe("24h $WIG minimum", () => {
     store.prune(2);
     expect(store.all("m").map((s) => s.ts)).toEqual([2]);
   });
+});
+
+describe("confirming transactions", () => {
+  type Reply = null | "429" | { err?: unknown; confirmationStatus?: string };
+  const rpc = (replies: Reply[], height = 0) => ({
+    getSignatureStatuses: async () => {
+      const r = replies.length > 1 ? replies.shift()! : replies[0];
+      if (r === "429") throw new Error("429 Too Many Requests");
+      return { value: [r] };
+    },
+    getBlockHeight: async () => height,
+  }) as unknown as Parameters<typeof confirm>[0];
+
+  it("rides out rate limits until the transaction lands", async () => {
+    await confirm(rpc(["429", null, "429", { confirmationStatus: "confirmed" }]), "sig", 100);
+  });
+  it("reports failed and expired transactions", async () => {
+    await expect(confirm(rpc([{ err: { Custom: 1 } }]), "sig", 100)).rejects.toThrow('sig failed: {"Custom":1}');
+    await expect(confirm(rpc([null], 101), "sig", 100)).rejects.toThrow("block height exceeded");
+  });
+});
+
+it("paces requests", async () => {
+  const real = globalThis.fetch;
+  const at: number[] = [];
+  globalThis.fetch = (async () => { at.push(Date.now()); return new Response("ok"); }) as typeof fetch;
+  try {
+    const paced = pacedFetch(20);
+    await Promise.all(Array.from({ length: 5 }, () => paced("http://x")));
+  } finally {
+    globalThis.fetch = real;
+  }
+  expect(at[4] - at[0]).toBeGreaterThanOrEqual(190);
+});
+
+it("holds every request back after a rate limit", async () => {
+  const real = globalThis.fetch;
+  const at: number[] = [];
+  globalThis.fetch = (async () => {
+    at.push(Date.now());
+    return at.length === 1 ? new Response("", { status: 429, headers: { "retry-after": "1" } }) : new Response("ok");
+  }) as typeof fetch;
+  try {
+    const paced = pacedFetch(1000);
+    const first = paced("http://x");
+    await new Promise((r) => setTimeout(r, 50));
+    const [a, b] = await Promise.all([first, paced("http://x")]);
+    expect([a.status, b.status]).toEqual([200, 200]);
+  } finally {
+    globalThis.fetch = real;
+  }
+  expect(at.length).toBe(3);
+  expect(at[1] - at[0]).toBeGreaterThanOrEqual(990);
 });

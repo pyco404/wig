@@ -3,7 +3,7 @@ import { useConnection } from "@solana/wallet-adapter-react";
 import { PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  findWigAccount, getProgram, idl, instructions, pda, positionFilters, PRICE_SCALE, tokenAmount, variant, wigValue,
+  confirm, findWigAccount, getProgram, idl, instructions, pda, positionFilters, PRICE_SCALE, tokenAmount, variant, wigValue,
   type EpochAccount, type PositionAccount, type RoundAccount, type SideName, type StatusName,
 } from "@wig/client";
 import { useEffect, useMemo, useState } from "react";
@@ -190,6 +190,7 @@ function explain(e: unknown, logs: string[] = []): string {
   const code = /custom program error: 0x([0-9a-f]+)/i.exec(text)?.[1] ?? null;
   const known = code !== null && idl.errors.find((x) => x.code === parseInt(code, 16));
   if (known) return `${known.msg}.`;
+  if (/\b429\b|rate limit/i.test(text)) return "The Solana network connection is busy. Wait a few seconds and try again.";
   if (/reject|denied|cancel/i.test(text)) return "You cancelled the transaction in your wallet.";
   if (/InsufficientFundsForRent|insufficient funds for rent/i.test(text)) return "That would leave too little SOL in the wallet. Leave at least 0.0009 SOL, or nothing.";
   if (/insufficient|debit an account/i.test(text)) return "Not enough SOL for this and the network fee.";
@@ -206,18 +207,21 @@ export function useSend() {
   return useMutation({
     mutationFn: async (ixs: Promise<TransactionInstruction>[]) => {
       if (!publicKey) throw new Error("Sign in first.");
-      const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
-      const tx = new Transaction({ feePayer: publicKey, blockhash, lastValidBlockHeight }).add(...(await Promise.all(ixs)));
-      // Simulating first turns program errors into a readable message before the wallet opens.
-      const sim = await connection.simulateTransaction(tx);
-      if (sim.value.err) throw new Error(explain(JSON.stringify(sim.value.err), sim.value.logs ?? []));
+      let logs: string[] = [];
       try {
+        const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
+        const tx = new Transaction({ feePayer: publicKey, blockhash, lastValidBlockHeight }).add(...(await Promise.all(ixs)));
+        // Simulating first turns program errors into a readable message before the wallet opens.
+        const sim = await connection.simulateTransaction(tx);
+        if (sim.value.err) {
+          logs = sim.value.logs ?? [];
+          throw new Error(JSON.stringify(sim.value.err));
+        }
         const signature = await send(tx);
-        const { value } = await connection.confirmTransaction({ signature, blockhash, lastValidBlockHeight }, "confirmed");
-        if (value.err) throw new Error(JSON.stringify(value.err));
+        await confirm(connection, signature, lastValidBlockHeight);
         return signature;
       } catch (e) {
-        throw new Error(explain(e));
+        throw new Error(explain(e, logs));
       }
     },
     onSettled: () =>

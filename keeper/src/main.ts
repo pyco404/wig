@@ -2,12 +2,12 @@ import { Connection } from "@solana/web3.js";
 import { Chain } from "./chain";
 import { assertNotMainnet, config, loadKeypair } from "./config";
 import { readFeed } from "./feed";
-import { retryFetch } from "./http";
+import { pacedFetch } from "./http";
 import { HoldingStore } from "./holdings";
 import { Keeper } from "./keeper";
 import { SampleStore } from "./twap";
 
-const connection = new Connection(config.rpcUrl, { commitment: "confirmed", fetch: retryFetch as typeof fetch });
+const connection = new Connection(config.rpcUrl, { commitment: "confirmed", fetch: pacedFetch(config.rpcPerSecond) as typeof fetch, disableRetryOnRateLimit: true });
 await assertNotMainnet(connection);
 const chain = new Chain(connection, loadKeypair());
 const onChain = await chain.config();

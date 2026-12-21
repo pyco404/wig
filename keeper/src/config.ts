@@ -16,6 +16,8 @@ const num = (name: string, fallback: number): number => {
 
 export const config = {
   rpcUrl: str("RPC_URL", "https://api.devnet.solana.com"),
+  /** The public devnet RPC allows 40 calls of one kind per 10 seconds. */
+  rpcPerSecond: num("RPC_REQUESTS_PER_SECOND", 4),
   wigPriceMint: process.env.WIG_PRICE_MINT || null,
   wigPriceSol: num("WIG_PRICE_SOL", 0),
   maxTokens: num("MAX_TOKENS", 10),
