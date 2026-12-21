@@ -7,7 +7,7 @@ export const PRACTICE_LAMPORTS = 1_000_000_000n;
 
 export type PracticeCall = {
   id: number; wallet: string; round: string; mint: string; duration: number; roundId: number;
-  side: SideName; stake: bigint; atRisk: bigint; risk: number; lockTs: number; endTs: number; placedTs: number;
+  side: SideName; stake: bigint; atRisk: bigint; risk: number; maxMoveBps: number; lockTs: number; endTs: number; placedTs: number;
   status: "open" | "won" | "lost" | "refunded"; payout: bigint;
   /** "round": the real round's own result. "price": the real round had too few callers, so the price decided. */
   basis: "round" | "price" | null;
@@ -18,7 +18,7 @@ type Row = Record<string, string | number | null>;
 const toCall = (r: Row): PracticeCall => ({
   id: r.id as number, wallet: r.wallet as string, round: r.round as string, mint: r.mint as string, duration: r.duration as number,
   roundId: r.round_id as number, side: r.side as SideName, stake: BigInt(r.stake!), atRisk: BigInt(r.at_risk!), risk: r.risk as number,
-  lockTs: r.lock_ts as number, endTs: r.end_ts as number, placedTs: r.placed_ts as number,
+  maxMoveBps: r.max_move_bps as number, lockTs: r.lock_ts as number, endTs: r.end_ts as number, placedTs: r.placed_ts as number,
   status: r.status as PracticeCall["status"], payout: BigInt(r.payout!), basis: r.basis as PracticeCall["basis"],
 });
 
@@ -32,7 +32,7 @@ export class AccountStore {
       CREATE TABLE IF NOT EXISTS users (wallet TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, referrer TEXT, created_ts INTEGER NOT NULL, practice TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS practice (
         id INTEGER PRIMARY KEY, wallet TEXT NOT NULL, round TEXT NOT NULL, mint TEXT NOT NULL, duration INTEGER NOT NULL, round_id INTEGER NOT NULL,
-        side TEXT NOT NULL, stake TEXT NOT NULL, at_risk TEXT NOT NULL, risk INTEGER NOT NULL, lock_ts INTEGER NOT NULL, end_ts INTEGER NOT NULL,
+        side TEXT NOT NULL, stake TEXT NOT NULL, at_risk TEXT NOT NULL, risk INTEGER NOT NULL, max_move_bps INTEGER NOT NULL, lock_ts INTEGER NOT NULL, end_ts INTEGER NOT NULL,
         placed_ts INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'open', payout TEXT NOT NULL DEFAULT '0', basis TEXT, UNIQUE (wallet, round));
       CREATE TABLE IF NOT EXISTS push (endpoint TEXT PRIMARY KEY, wallet TEXT NOT NULL, subscription TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS emails (wallet TEXT PRIMARY KEY, email TEXT NOT NULL, token TEXT NOT NULL UNIQUE, confirmed INTEGER NOT NULL DEFAULT 0);
@@ -79,8 +79,8 @@ export class AccountStore {
       if (c.stake > balance) return "That's more than your practice balance.";
       if (this.one("SELECT 1 AS x FROM practice WHERE wallet = ? AND round = ?", c.wallet, c.round)) return "You already have a practice call in this round.";
       this.run("UPDATE users SET practice = ? WHERE wallet = ?", (balance - c.stake).toString(), c.wallet);
-      this.run(`INSERT INTO practice (wallet, round, mint, duration, round_id, side, stake, at_risk, risk, lock_ts, end_ts, placed_ts)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, c.wallet, c.round, c.mint, c.duration, c.roundId, c.side, c.stake.toString(), c.atRisk.toString(), c.risk, c.lockTs, c.endTs, c.placedTs);
+      this.run(`INSERT INTO practice (wallet, round, mint, duration, round_id, side, stake, at_risk, risk, max_move_bps, lock_ts, end_ts, placed_ts)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, c.wallet, c.round, c.mint, c.duration, c.roundId, c.side, c.stake.toString(), c.atRisk.toString(), c.risk, c.maxMoveBps, c.lockTs, c.endTs, c.placedTs);
       return null;
     });
   }

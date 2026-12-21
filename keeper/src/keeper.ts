@@ -1,5 +1,5 @@
 import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
-import { DAY, DURATION_LABELS, pda, refundDelay, type SideName, WIG_PRICE_SCALE } from "@wig/client";
+import { type Category, DAY, durationLabel, EXPIRIES, pda, PRICE_SCALE, refundDelay, type SideName, WIG_PRICE_SCALE } from "@wig/client";
 import type { Chain, RoundRow } from "./chain";
 import type { config as Config } from "./config";
 import { changes, type HoldingStore, minimums } from "./holdings";
@@ -7,7 +7,8 @@ import { nextAction, needsSamples } from "./lifecycle";
 import type { Check, Market } from "./market";
 import { isLiquid, trackedSet } from "./listing";
 import type { TokenStore } from "./tokens";
-import { type SampleStore, toOnChain, twap } from "./twap";
+import { deadPrice, isCollapsed, sampling, type SampleStore, toOnChain, twap } from "./twap";
+import type { VolumeStore } from "./volume";
 
 const log = (msg: string) => console.log(`${new Date().toISOString()} ${msg}`);
 const message = (e: unknown) => (e instanceof Error ? e.message.split("\n")[0] : String(e));
@@ -18,6 +19,13 @@ export type OpenRequest = { mint: PublicKey; duration: number; user: PublicKey; 
 export class Keeper {
   /** Mints that get rolling rounds. */
   private tracked = new Set<string>();
+  private categories = new Map<string, Category>();
+  /** When each token was last sampled. */
+  private sampledAt = new Map<string, number>();
+  /** When each token was last asked for, whether or not a price came back. */
+  private askedAt = new Map<string, number>();
+  /** Tokens whose last sample was dropped. */
+  private dropped = new Set<string>();
   /** Callers seen in each live round, to notice new calls. */
   private callers = new Map<string, number>();
   private listAt = 0;
@@ -33,8 +41,15 @@ export class Keeper {
     private holdings: HoldingStore,
     private market: Market,
     private tokens: TokenStore,
+    private volume: VolumeStore,
     private cfg: typeof Config,
-  ) {}
+  ) {
+    this.categorize(tokens.all());
+  }
+
+  private categorize(known: ReturnType<TokenStore["all"]>) {
+    this.categories = new Map([...known].map(([m, t]) => [m, t.category]));
+  }
 
   private async attempt(what: string, run: () => Promise<unknown>) {
     try {
@@ -48,31 +63,75 @@ export class Keeper {
   }
 
   private name = (r: RoundRow) =>
-    `${r.account.mint.toBase58().slice(0, 6)} ${DURATION_LABELS[r.account.duration.toNumber()]} #${r.account.id}`;
+    `${r.account.mint.toBase58().slice(0, 6)} ${durationLabel(r.account.duration.toNumber())} #${r.account.id}`;
+
+  private category = (mint: string): Category => this.categories.get(mint) ?? "new";
+  private expiries = (mint: string) => this.cfg.expiries[this.category(mint)];
 
   async sample() {
     const now = await this.chain.now();
     const mints = [
       ...new Set(
         this.live
-          .filter((r) => needsSamples(r.account, now, this.cfg.twapWindow, this.cfg.sampleSeconds))
+          .filter((r) => {
+            const { window, every } = sampling(r.account.duration.toNumber(), this.cfg);
+            // Passes aren't exactly on time, so one that comes a little early still counts.
+            const due = now - (this.sampledAt.get(r.account.mint.toBase58()) ?? 0) >= every - this.cfg.sampleSeconds / 2;
+            return (due && needsSamples(r.account, now, window, this.cfg.sampleSeconds)) || this.needsWatching(r, now);
+          })
           .map((r) => r.account.mint.toBase58()),
       ),
     ];
     if (!mints.length) return;
     const { agreed, rejected } = await this.market.prices(mints);
-    for (const [mint, price] of agreed) this.store.add(mint, now, price);
-    for (const r of rejected) log(`Sample dropped for ${r.mint.slice(0, 6)}: ${`${r.price?.source ?? "Price"} ${r.price?.usd ?? "none"} vs reference ${r.reference ?? "none"}`}`);
+    for (const mint of mints) this.askedAt.set(mint, now);
+    for (const [mint, price] of agreed) {
+      this.store.add(mint, now, price);
+      this.dropped.delete(mint);
+      // A dropped sample is tried again on the next pass.
+      this.sampledAt.set(mint, now);
+    }
+    for (const r of rejected) {
+      if (r.price && r.price.usd > 0 && r.reference && r.reference > 0) this.store.dispute(r.mint, now, Math.max(r.price.usd, r.reference));
+      // A dead token stays without a price for the rest of its rounds.
+      if (this.dropped.has(r.mint)) continue;
+      this.dropped.add(r.mint);
+      log(`Sample dropped for ${r.mint.slice(0, 6)}: ${`${r.price?.source ?? "Price"} ${r.price?.usd ?? "none"} vs reference ${r.reference ?? "none"}`}`);
+    }
   }
 
-  private price(r: RoundRow, at: number): bigint | null {
-    const { twapWindow, sampleSeconds } = this.cfg;
-    const samples = this.store.range(r.account.mint.toBase58(), at - twapWindow, at);
-    const value = twap(samples, at, twapWindow, sampleSeconds);
+  private startPrice = (r: RoundRow) => Number(r.account.startPrice.toString()) / PRICE_SCALE;
+
+  /**
+   * Running rounds are also sampled between their deadlines, only to know how a token was doing if its price goes
+   * missing. One that just collapsed is sampled on every pass until that's confirmed, as its price may not last.
+   */
+  private needsWatching(r: RoundRow, now: number): boolean {
+    if (!("locked" in r.account.status)) return false;
+    const mint = r.account.mint.toBase58();
+    const { watchSeconds, sampleSeconds } = this.cfg;
+    if (now - (this.askedAt.get(mint) ?? 0) >= watchSeconds - sampleSeconds / 2) return true;
+    const [lock, start] = [r.account.lockTs.toNumber(), this.startPrice(r)];
+    const [latest] = this.store.last(mint, lock, now, 1);
+    return !!latest && now - latest.ts < 10 * watchSeconds && isCollapsed(latest.price, start) && deadPrice(this.store, mint, start, lock, now, now) === null;
+  }
+
+  /** The end price of a round whose token collapsed and then lost its price. Null for any other missing price. */
+  private collapsed(r: RoundRow, now: number): bigint | null {
+    const { mint, lockTs, endTs, maxMoveBps } = r.account;
+    const price = maxMoveBps > 0 ? deadPrice(this.store, mint.toBase58(), this.startPrice(r), lockTs.toNumber(), endTs.toNumber(), now) : null;
+    // The program takes no price of zero.
+    return price === null ? null : toOnChain(price) || 1n;
+  }
+
+  private price(r: RoundRow, at: number, missing = `It can be refunded ${refundDelay(r.account.duration.toNumber()) / 3600}h after the deadline.`): bigint | null {
+    const { window, every } = sampling(r.account.duration.toNumber(), this.cfg);
+    const samples = this.store.range(r.account.mint.toBase58(), at - window, at);
+    const value = twap(samples, at, window, every);
     if (value === null || toOnChain(value) === 0n) {
       const id = `${r.key}:${at}`;
       if (!this.warned.has(id)) {
-        log(`No reliable TWAP for ${this.name(r)} (${samples.length} samples). It can be refunded ${refundDelay(r.account.duration.toNumber()) / 3600}h after the deadline.`);
+        log(`No reliable TWAP for ${this.name(r)} (${samples.length} samples). ${missing}`);
         this.warned.add(id);
       }
       return null;
@@ -85,8 +144,8 @@ export class Keeper {
       this.chain.rounds("open"), this.chain.rounds("locked"), this.chain.now(),
     ]);
     this.live = [...open, ...locked];
-    this.noteCalls(now);
     this.track(now);
+    this.noteCalls(now);
     await this.each(this.live, (r) => this.advance(r, now));
   }
 
@@ -105,14 +164,20 @@ export class Keeper {
     for (const r of this.live) {
       const [key, count] = [r.key.toBase58(), r.account.upCount + r.account.downCount];
       if (!count || count === before.get(key)) continue;
+      this.record(r);
       // After a restart the time of the last call isn't known, only that it came after the round opened.
       this.tokens.called(r.account.mint.toBase58(), before.has(key) || now < r.account.openTs.toNumber() + 60 ? now : r.account.openTs.toNumber());
     }
   }
 
+  private record(r: RoundRow) {
+    this.volume.record(r, this.category(r.account.mint.toBase58()));
+  }
+
   private track(now: number) {
     const { callTrackingSeconds, maxTracked, minLiquidityUsd } = this.cfg;
     const known = this.tokens.all();
+    this.categorize(known);
     const next = trackedSet(this.market.majors, this.tokens.calls(), this.tokens.auto(), (m) => isLiquid(known.get(m), minLiquidityUsd), now, callTrackingSeconds, maxTracked);
     if (next.length === this.tracked.size && next.every((m) => this.tracked.has(m))) return;
     this.tracked = new Set(next);
@@ -127,8 +192,8 @@ export class Keeper {
   private async roll(what: string, r: RoundRow, end: TransactionInstruction) {
     const { chain } = this;
     const [mint, duration, id] = [r.account.mint, r.account.duration.toNumber(), r.account.id.toNumber() + 1];
-    if (this.tracked.has(mint.toBase58()) && this.cfg.durations.includes(duration)) {
-      const open = await chain.ix.createRound(chain.signer.publicKey, mint, duration, id);
+    if (this.tracked.has(mint.toBase58()) && this.expiries(mint.toBase58()).includes(duration)) {
+      const open = await chain.ix.createRound(chain.signer.publicKey, mint, this.category(mint.toBase58()), duration, id);
       if (await this.attempt(`${what}, open #${id}`, () => chain.send(end, open))) return;
     }
     await this.attempt(what, () => chain.send(end));
@@ -139,11 +204,20 @@ export class Keeper {
     const me = chain.signer.publicKey;
     const ref = { key: r.key, mint: r.account.mint, duration: r.account.duration.toNumber() };
     const rolls = "open" in r.account.status;
+    const settle = async (price: bigint, why = "") => this.attempt(`settle ${this.name(r)} at ${price} (start ${r.account.startPrice})${why}`, async () => {
+      const epoch = (await chain.boostVault()).currentEpoch.toNumber();
+      await chain.send(await chain.ix.settleRound(me, r.key, epoch, price));
+    });
+    const DEAD = ", its last price: the token collapsed and then had none";
     switch (nextAction(r.account, now, this.cfg.retentionDays * DAY)) {
-      case "cancel":
-        if (rolls) await this.roll(`cancel ${this.name(r)}`, r, await chain.ix.cancelRound(me, ref));
+      case "cancel": {
+        // If the keeper was down, a dead token's round is still settled rather than refunded.
+        const dead = rolls ? null : this.collapsed(r, now);
+        if (dead !== null) await settle(dead, DEAD);
+        else if (rolls) await this.roll(`cancel ${this.name(r)}`, r, await chain.ix.cancelRound(me, ref));
         else await this.attempt(`cancel ${this.name(r)}`, async () => chain.send(await chain.ix.cancelRound(me, ref)));
         break;
+      }
       case "lock": {
         const price = this.price(r, r.account.lockTs.toNumber());
         if (price !== null)
@@ -151,31 +225,17 @@ export class Keeper {
         break;
       }
       case "settle": {
-        const price = this.price(r, r.account.endTs.toNumber());
-        if (price !== null)
-          await this.attempt(`settle ${this.name(r)} at ${price} (start ${r.account.startPrice})`, async () => {
-            const epoch = (await chain.boostVault()).currentEpoch.toNumber();
-            await chain.send(await chain.ix.settleRound(me, r.key, epoch, price));
-          });
+        const end = r.account.endTs.toNumber();
+        const dead = this.collapsed(r, now);
+        const price = this.price(r, end, dead === null ? undefined : "The token had collapsed, so it settles at its last price unless that recovers.");
+        if (price !== null) await settle(price);
+        // Leaves time for the price to come back, in case it was only the source that failed.
+        else if (dead !== null && now >= end + sampling(r.account.duration.toNumber(), this.cfg).window) await settle(dead, DEAD);
         break;
       }
       case "close":
         await this.attempt(`close ${this.name(r)}`, async () =>
           chain.send(await chain.ix.closeRound(me, r.key, r.account.rentPayer)));
-    }
-  }
-
-  /** Frees boost capacity held by positions in finished rounds, so users don't have to claim first. */
-  async releaseCapacity() {
-    const reserving = await this.chain.reservingPositions();
-    if (!reserving.length) return;
-    const finished = await this.chain.finished([...new Set(reserving.map((p) => p.round.toBase58()))]);
-    const due = reserving.filter((p) => finished.has(p.round.toBase58()));
-    const me = this.chain.signer.publicKey;
-    for (let i = 0; i < due.length; i += 5) {
-      const batch = due.slice(i, i + 5);
-      await this.attempt(`release capacity of ${batch.length} positions`, async () =>
-        this.chain.send(...(await Promise.all(batch.map((p) => this.chain.ix.releaseCapacity(me, p.round, p.user))))));
     }
   }
 
@@ -223,9 +283,14 @@ export class Keeper {
   async cleanUp() {
     const now = await this.chain.now();
     for (const status of ["cancelled", "upWon", "downWon", "flat"] as const) {
-      for (const r of await this.chain.rounds(status)) await this.advance(r, now);
+      for (const r of await this.chain.rounds(status)) {
+        // Catches rounds that ran while the keeper was down.
+        if (r.account.upCount + r.account.downCount) this.record(r);
+        await this.advance(r, now);
+      }
     }
-    this.store.prune(now - 2 * DAY);
+    // Long enough to show how a token did over the longest round.
+    this.store.prune(now - 9 * DAY);
   }
 
   /** Refreshes the automatically tracked tokens once an hour. A failed refresh is retried on the next pass. */
@@ -273,18 +338,20 @@ export class Keeper {
   async openRound(o: OpenRequest): Promise<{ transaction: string; lastValidBlockHeight: number } | { error: string }> {
     const verdict = await this.check(o.mint.toBase58());
     if (!verdict.ok) return { error: verdict.reason };
+    const allowed = EXPIRIES[verdict.token.category];
+    if (!allowed.includes(o.duration)) return { error: `Pick one of this token's expiries: ${allowed.map(durationLabel).join(", ")}.` };
     const { chain } = this;
     const [market] = await chain.markets([pda.market(o.mint, o.duration)]);
     if (market?.openRound) return { error: "Someone just opened this round. Refresh to join it." };
     const id = market?.nextRoundId.toNumber() ?? 0;
     const me = chain.signer.publicKey;
     return chain.coSign(o.user,
-      await chain.ix.createRound(me, o.mint, o.duration, id, o.user),
-      await chain.ix.placeCall(o.user, pda.round(o.mint, o.duration, id), o.side, o.stake, o.risk, o.holds));
+      await chain.ix.createRound(me, o.mint, verdict.token.category, o.duration, id, o.user),
+      await chain.ix.placeCall(o.user, pda.round(o.mint, o.duration, id), o.side, o.stake, o.risk, o.holds ? (await chain.config()).wigMint : null));
   }
 
   async createRounds() {
-    const wanted = [...this.tracked].flatMap((m) => this.cfg.durations.map((d) => ({ mint: new PublicKey(m), duration: d })));
+    const wanted = [...this.tracked].flatMap((m) => this.expiries(m).map((d) => ({ mint: new PublicKey(m), duration: d })));
     for (let i = 0; i < wanted.length; i += 100) {
       const batch = wanted.slice(i, i + 100);
       const markets = await this.chain.markets(batch.map((w) => pda.market(w.mint, w.duration)));
@@ -292,8 +359,8 @@ export class Keeper {
         const market = markets[j];
         if (market?.openRound) return;
         const id = market?.nextRoundId.toNumber() ?? 0;
-        await this.attempt(`open ${w.mint.toBase58().slice(0, 6)} ${DURATION_LABELS[w.duration]} #${id}`, async () =>
-          this.chain.send(await this.chain.ix.createRound(this.chain.signer.publicKey, w.mint, w.duration, id)));
+        await this.attempt(`open ${w.mint.toBase58().slice(0, 6)} ${durationLabel(w.duration)} #${id}`, async () =>
+          this.chain.send(await this.chain.ix.createRound(this.chain.signer.publicKey, w.mint, this.category(w.mint.toBase58()), w.duration, id)));
       });
     }
   }
@@ -353,7 +420,6 @@ export class Keeper {
       this.every(sampleSeconds, "rounds", () => this.advanceRounds()),
       this.every(60, "listing", () => this.refreshListing()),
       this.every(sampleSeconds, "create", () => this.createRounds()),
-      this.every(Math.min(30, 3 * sampleSeconds), "release", () => this.releaseCapacity()),
       this.every(Math.min(60, this.cfg.snapshotSeconds / 4), "holdings", () => this.trackHoldings()),
       this.every(30, "epochs", () => this.runEpochs()),
       this.every(60, "wig price", () => this.postWigPrice()),

@@ -17,6 +17,7 @@ import { TestSwapper } from "../src/swap";
 import { serveApi } from "../src/api";
 import { TokenStore } from "../src/tokens";
 import { SampleStore } from "../src/twap";
+import { type VolumeReport, VolumeStore } from "../src/volume";
 
 const keep = process.argv.includes("--keep");
 const RPC = "http://127.0.0.1:8899";
@@ -60,6 +61,9 @@ await mintTo(connection, admin, wigMint, ata, admin, 400_000n * 1_000_000n); // 
 await boss.send(await boss.ix.initConfig(admin.publicKey, keeperKey.publicKey, wigMint));
 await boss.send(await boss.ix.initBoost(admin.publicKey, wigMint, TOKEN_PROGRAM_ID));
 
+// Prices here rise about 1.5% in a 15s round. With the most won at +0.5%, every round pays out in full.
+await boss.send(await boss.ix.updateConfig(admin.publicKey, { maxMoveBps: Array(10).fill(50) }));
+
 // Real mainnet mints, so the frontend can show real token details in --keep mode.
 const token = "9BB6NFEcjBCtnNLFko2FqVQBq8HHM13kCyYcdQbgpump";
 const lonely = "2qEHjDLDLbuBgRYvsxhc5D6uDWAivNFZGan56P1tpump";
@@ -82,8 +86,11 @@ tokens.put({ mint: token, category: "new", launchpad: "pumpfun", via: "program",
 tokens.put({ mint: lonely, category: "established", launchpad: "stonkfun", via: "program", quoteMint: "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh", quoteSymbol: "NVDAx", curve: null, liquidityUsd: 60_000, listed: true });
 if (keep) tokens.put({ mint: "So11111111111111111111111111111111111111112", category: "majors", launchpad: null, via: "none", quoteMint: null, quoteSymbol: null, curve: null, liquidityUsd: null, listed: true });
 
-const durations = keep ? [15, 3600, 14400, 86400, 604800, 2592000] : [15];
+const expiries = Object.fromEntries(Object.entries(config.expiries).map(([c, e]) => [c, keep ? [15, ...e] : [15]])) as unknown as typeof config.expiries;
+const volume = new VolumeStore(join(dir, "samples.db"));
 const born = Date.now();
+/** What happens to the second token: it falls 99%, and then nobody has a price for it. */
+let rug: "no" | "low" | "gone" = "no";
 const keeperChain = as(keeperKey);
 const program = keeperChain.program;
 const keeper = new Keeper(
@@ -92,10 +99,11 @@ const keeper = new Keeper(
   new HoldingStore(join(dir, "samples.db")),
   {
     // Rises steadily, so Up always wins.
-    prices: async (mints) => ({
-      solUsd: 100, rejected: [],
-      agreed: new Map(mints.map((m) => [m, 0.001 * (1 + (Date.now() - born) / 1e6)])),
-    }),
+    prices: async (mints) => {
+      const gone = (m: string) => m === lonely && rug === "gone";
+      const price = (m: string) => 0.001 * (1 + (Date.now() - born) / 1e6) * (m === lonely && rug === "low" ? 0.01 : 1);
+      return { solUsd: 100, rejected: mints.filter(gone).map((mint) => ({ mint })), agreed: new Map(mints.filter((m) => !gone(m)).map((m) => [m, price(m)])) };
+    },
     majors: keep ? ["So11111111111111111111111111111111111111112"] : [],
     candidates: async () => ({ new: [token], established: [lonely] }),
     learn: async () => {},
@@ -106,10 +114,11 @@ const keeper = new Keeper(
     },
   },
   tokens,
-  { ...config, durations, listingSeconds: 60, twapWindow: 6, sampleSeconds: 1, holdWindow: 12, snapshotSeconds: 2, wigPriceMint: null, wigPriceSol: 0.000001 },
+  volume,
+  { ...config, expiries, listingSeconds: 60, twapWindow: 6, sampleSeconds: 1, watchSeconds: 1, holdWindow: 12, snapshotSeconds: 2, wigPriceMint: null, wigPriceSol: 0.000001 },
 );
 await keeper.postWigPrice();
-serveApi(tokens, keeper, 8788, "127.0.0.1");
+serveApi(tokens, volume, keeper, 8788, "127.0.0.1");
 const holdingOf = () => program.account.holding.fetch(pda.holding(up1.publicKey));
 // "24h" is 12 seconds here. up1's $WIG must count only after it has been held that long.
 const heldFrom = Date.now();
@@ -130,7 +139,7 @@ const round = pda.round(new PublicKey(token), 15, 0);
 const oneSided = pda.round(new PublicKey(lonely), 15, 0);
 const call = async (k: Keypair, r: PublicKey, side: SideName, stake: bigint, risk: number, holds = false) => {
   const c = as(k);
-  await c.send(await c.ix.placeCall(k.publicKey, r, side, stake, risk, holds));
+  await c.send(await c.ix.placeCall(k.publicKey, r, side, stake, risk, holds ? wigMint : null));
 };
 await Promise.all([
   call(up1, round, "up", 1n * SOL, 100, true),
@@ -154,21 +163,55 @@ const next = await program.account.round.fetchNullable(pda.round(new PublicKey(t
 if (next) assert(next.openTs.toNumber() - settled.lockTs.toNumber() <= 4, "next round opened late");
 assert.equal(variant(cancelled.status), "cancelled");
 
-// The keeper frees boost capacity on its own, before anyone claims.
-await until("capacity release", 20, async () => (await holdingOf()).capacityUsed.isZero());
-console.log("capacity released by the keeper");
+// 1 + 2 + 4 SOL in the round, 3 in the one-sided one.
+const { expiries: byExpiry } = await (await fetch("http://127.0.0.1:8788/analytics?days=1")).json() as VolumeReport;
+const total = { rounds: 1, calls: 3, stake_sol: 7, at_risk_sol: 3 };
+assert.deepEqual(byExpiry.find((v) => v.duration === 15), {
+  expiry: "15s", duration: 15, rounds: 2, calls: 4, stake_sol: 10, at_risk_sol: 6,
+  by_category: { new: total, established: { rounds: 1, calls: 1, stake_sol: 3, at_risk_sol: 3 } },
+});
+console.log("volume per expiry correct");
 
-const claim = async (k: Keypair, r: PublicKey, holds = false) => {
+const claim = async (k: Keypair, r: PublicKey) => {
   const c = as(k);
-  await c.send(await c.ix.claim(k.publicKey, r, holds));
+  await c.send(await c.ix.claim(k.publicKey, r));
   return BigInt((await program.account.position.fetch(pda.position(r, k.publicKey))).payout.toString());
 };
+
+// A token rugs in the middle of a round: Down wins everything at risk instead of a refund.
+const rugged = (async () => {
+  const mint = new PublicKey(lonely);
+  const key = await until("a fresh round to rug", 60, async () => {
+    const [market] = await keeperChain.markets([pda.market(mint, 15)]);
+    const r = market?.openRound && await program.account.round.fetch(market.openRound);
+    return r && r.lockTs.toNumber() - Date.now() / 1000 > 6 && market!.openRound;
+  });
+  await Promise.all([call(solo, key, "up", SOL, 100), call(down, key, "down", SOL, 100)]);
+  const { lockTs } = await until("the lock", 40, async () => {
+    const r = await program.account.round.fetch(key);
+    return variant(r.status) === "locked" && r;
+  });
+  const at = (s: number) => sleep(Math.max(0, lockTs.toNumber() + s - Date.now() / 1000));
+  await at(2);
+  rug = "low";
+  await at(7);
+  rug = "gone";
+  const r = await until("the rugged round to settle", 60, final(key));
+  rug = "no";
+  assert.equal(variant(r.status), "downWon");
+  assert(r.endPrice.muln(50).lt(r.startPrice), "settled at the last price");
+  assert.deepEqual(await Promise.all([claim(solo, key), claim(down, key)]), [0n, SOL + 99n * SOL / 100n]);
+  console.log("rug paid Down in full");
+  return r;
+})();
+// Reported where it's awaited.
+rugged.catch(() => {});
 assert.deepEqual(
-  await Promise.all([claim(up1, round, true), claim(up2, round), claim(down, round), claim(solo, oneSided)]),
+  await Promise.all([claim(up1, round), claim(up2, round), claim(down, round), claim(solo, oneSided)]),
   // Each winner won 0.5 SOL, less 1%.
   [SOL + 495n * SOL / 1000n, 2n * SOL + 495n * SOL / 1000n, 3n * SOL, 3n * SOL],
 );
-await assert.rejects(claim(up1, round, true), /AlreadyClaimed|custom program error/);
+await assert.rejects(claim(up1, round), /AlreadyClaimed|custom program error/);
 console.log("payouts correct");
 assert.equal(await distributor.collect(), SOL / 100n);
 console.log("win fee collected from the boost vault");
@@ -181,8 +224,13 @@ const epoch = await until("epoch funding", 75, async () => {
 const c = as(up1);
 await c.send(await c.ix.claimBoost(up1.publicKey, round, epochId, wigMint, TOKEN_PROGRAM_ID));
 const position = await program.account.position.fetch(pda.position(round, up1.publicKey));
-// $WIG worth 0.4 SOL caps the 1 SOL at risk.
-const expected = (4n * SOL / 10n) * BigInt(epoch.pot.toString()) / BigInt(epoch.totalAtRisk.toString());
+// Won 0.5 SOL, of which $WIG worth 0.4 SOL counts, at 1.5x for holding 0.4% of all $WIG. The other winner holds none.
+const rugWin = (await rugged).boostEpoch!.toNumber() === epochId ? SOL : 0n;
+assert.deepEqual([epoch.totalWin, epoch.totalWeight].map(String), [String(SOL + rugWin), String(75n * SOL / 100n)]);
+const share = (4n * SOL / 10n) * 150n / 100n * BigInt(epoch.pot.toString()) / BigInt(epoch.totalWeight.toString());
+// The share is worth far more than half the win, so 0.25 SOL worth is paid.
+const expected = 250_000n * 1_000_000n;
+assert(share > expected);
 assert.equal(BigInt(position.boostPaid.toString()), expected);
 assert.equal((await getAccount(connection, ata)).amount, 400_000n * 1_000_000n + expected);
 console.log(`boost correct: ${Number(expected) / 1e6} $WIG from a ${Number(epoch.pot) / 1e6} $WIG pot, paid to the wallet`);
@@ -198,6 +246,8 @@ else {
   assert((await program.account.round.fetch(pda.round(new PublicKey(token), 3600, 0))).rentPayer.equals(solo.publicKey));
   assert.deepEqual(await keeper.openRound({ mint: Keypair.generate().publicKey, duration: 3600, user: solo.publicKey, side: "up", stake: SOL, risk: 25, holds: false }),
     { error: "It has $412 of liquidity. Rounds need at least $8,000." });
+  assert.deepEqual(await keeper.openRound({ mint: new PublicKey(lonely), duration: 900, user: solo.publicKey, side: "up", stake: SOL, risk: 25, holds: false }),
+    { error: "Pick one of this token's expiries: 1h, 4h, 24h." });
   console.log("caller-opened round correct");
 }
 

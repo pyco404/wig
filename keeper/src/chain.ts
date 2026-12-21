@@ -30,28 +30,10 @@ export class Chain {
     return rows.map((r) => ({ key: r.publicKey, account: r.account }));
   }
 
-  async reservingPositions() {
-    return (await this.program.account.position.all([positionFilters.reserving()])).map((p) => p.account);
-  }
-
-  /** Which of these rounds are over. A closed round account counts. */
-  async finished(rounds: string[]): Promise<Set<string>> {
-    const out = new Set<string>();
-    for (let i = 0; i < rounds.length; i += 100) {
-      const keys = rounds.slice(i, i + 100);
-      const accounts = await this.program.account.round.fetchMultiple(keys);
-      accounts.forEach((a, j) => {
-        if (!a || !["open", "locked"].includes(variant(a.status))) out.add(keys[j]);
-      });
-    }
-    return out;
-  }
-
   /** Holding accounts by wallet. */
-  async holdings(): Promise<Map<string, { amount: bigint; used: bigint }>> {
+  async holdings(): Promise<Map<string, bigint>> {
     const rows = await this.program.account.holding.all();
-    return new Map(rows.map(({ account: a }) =>
-      [a.user.toBase58(), { amount: BigInt(a.amount.toString()), used: BigInt(a.capacityUsed.toString()) }]));
+    return new Map(rows.map(({ account: a }) => [a.user.toBase58(), BigInt(a.amount.toString())]));
   }
 
   /**

@@ -13,7 +13,9 @@ const keeper = loadKeypair().publicKey;
 const chain = new Chain(connection, admin);
 
 if (await connection.getAccountInfo(pda.config())) {
-  console.log("Config already exists.");
+  // Older configs have no move caps or boost tiers. Does nothing to a current one.
+  await chain.send(await chain.ix.upgradeConfig(admin.publicKey));
+  console.log("Config already exists, and is up to date.");
 } else {
   let wigMint: PublicKey;
   if (process.env.WIG_MINT) wigMint = new PublicKey(process.env.WIG_MINT);
@@ -40,4 +42,4 @@ if ((await chain.config()).distributor.equals(PublicKey.default) && existsSync(w
   console.log(`Set the win fee to 1%, collected by ${distributor}.`);
 }
 const c = await chain.config();
-console.log(`admin ${c.admin}\nkeeper ${c.keeper}\n$WIG mint ${c.wigMint}\nboost cap ${Number(c.maxBoostPerEpoch) / 1e9} SOL per wallet per epoch\nwin fee ${c.winFeeBps / 100}% of winnings\ndistribution wallet ${c.distributor.equals(PublicKey.default) ? "not set" : c.distributor}\nboost pot ${pda.boostWig()}`);
+console.log(`admin ${c.admin}\nkeeper ${c.keeper}\n$WIG mint ${c.wigMint}\nboost cap ${Number(c.maxBoostPerEpoch) / 1e9} SOL per wallet per epoch, and ${c.maxBoostRatioBps / 100}% of each win\nwin fee ${c.winFeeBps / 100}% of winnings\nbiggest win at +${c.maxMoveBps.map((b) => b / 100).join(", ")}%\nboost ${c.boostTiers.map((t) => `${t.multiplierPct / 100}x from ${t.minBps / 100}% of all $WIG`).join(", ")}\ndistribution wallet ${c.distributor.equals(PublicKey.default) ? "not set" : c.distributor}\nboost pot ${pda.boostWig()}`);

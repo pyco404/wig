@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { Keypair } from "@solana/web3.js";
+import { EXPIRIES } from "@wig/client";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
 
@@ -41,9 +42,12 @@ export const config = {
   liquiditySeconds: num("LIQUIDITY_SECONDS", 300),
   establishedLiquidityUsd: num("ESTABLISHED_MIN_LIQUIDITY_USD", 500_000),
   establishedVolumeUsd: num("ESTABLISHED_MIN_VOLUME_USD", 250_000),
-  durations: str("DURATIONS_SECONDS", "3600,14400,86400,604800,2592000").split(",").map(Number),
+  expiries: EXPIRIES,
+  /** The longest TWAP window and the shortest sampling interval. `sampling` scales both with the round. */
   twapWindow: num("TWAP_WINDOW_SECONDS", 300),
   sampleSeconds: num("SAMPLE_SECONDS", 10),
+  /** How often the token of a running round is checked between deadlines, to notice one that dies. */
+  watchSeconds: num("WATCH_SECONDS", 30),
   maxDeviation: num("MAX_SOURCE_DEVIATION", 0.1),
   retentionDays: num("ROUND_RETENTION_DAYS", 30),
   /** Boost counts the lowest $WIG balance over this window, sampled about once per interval. */

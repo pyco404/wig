@@ -1,4 +1,6 @@
-import { confirm } from "@wig/client";
+import { confirm, durationLabel, EXPIRIES, lossOf, moveFactor, winOf } from "@wig/client";
+import { Keeper } from "../src/keeper";
+import type { Feed } from "../src/feed";
 import { pacedFetch } from "../src/http";
 import { changes, HoldingStore, minimums, type Snapshot } from "../src/holdings";
 import * as anchor from "@coral-xyz/anchor";
@@ -19,7 +21,8 @@ import { readOpen } from "../src/api";
 import { PublicKey } from "@solana/web3.js";
 import { split } from "../src/distributor";
 import { checkQuote } from "../src/swap";
-import { SampleStore, toOnChain, twap } from "../src/twap";
+import { sampling, SampleStore, toOnChain, twap } from "../src/twap";
+import { VolumeStore } from "../src/volume";
 
 const every10 = (from: number, to: number, price: (ts: number) => number) =>
   Array.from({ length: (to - from) / 10 + 1 }, (_, i) => ({ ts: from + i * 10, price: price(from + i * 10) }));
@@ -269,9 +272,47 @@ describe("token store and API", () => {
     const wsol = "So11111111111111111111111111111111111111112";
     const good = { mint: wsol, user: wsol, duration: 3600, side: "up", stake: "100000000", risk: 25, holds: false };
     expect(readOpen(good)).toMatchObject({ duration: 3600, stake: 100_000_000n });
-    for (const bad of [{ mint: "x" }, { duration: 60 }, { side: "sideways" }, { stake: "-1" }, { stake: "1.5" }, { risk: 101 }, { risk: "abc" }]) {
+    for (const bad of [{ mint: "x" }, { duration: 60 }, { duration: 30 * 86400 }, { side: "sideways" }, { stake: "-1" }, { stake: "1.5" }, { risk: 101 }, { risk: "abc" }]) {
       expect(() => readOpen({ ...good, ...bad })).toThrow();
     }
+  });
+});
+
+describe("expiries", () => {
+  it("depend on the kind of token", () => {
+    const labels = Object.fromEntries(Object.entries(EXPIRIES).map(([c, e]) => [c, e.map(durationLabel)]));
+    expect(labels).toEqual({ new: ["15m", "1h", "4h"], established: ["1h", "4h", "24h"], majors: ["1h", "4h", "24h", "7d"] });
+  });
+  it("set how often prices are sampled", () => {
+    const of = (d: number) => sampling(d, { twapWindow: 300, sampleSeconds: 10 });
+    expect(of(900)).toEqual({ window: 120, every: 10 });
+    expect(of(3600)).toEqual({ window: 300, every: 20 });
+    for (const d of [4 * 3600, 86400, 7 * 86400]) expect(of(d)).toEqual({ window: 300, every: 30 });
+  });
+});
+
+describe("volume per expiry", () => {
+  const SOL = 1_000_000_000;
+  const row = (duration: number, openTs: number, stake: [number, number], key = PublicKey.unique()) => ({
+    key,
+    account: {
+      mint: PublicKey.unique(), duration: new anchor.BN(duration), openTs: new anchor.BN(openTs), upCount: 1, downCount: stake[1] ? 1 : 0,
+      upStake: new anchor.BN(stake[0] * SOL), downStake: new anchor.BN(stake[1] * SOL), upAtRisk: new anchor.BN(stake[0] * SOL / 4), downAtRisk: new anchor.BN(stake[1] * SOL / 4),
+    } as unknown as RoundAccount,
+  });
+  it("adds up rounds once each, by expiry and category", () => {
+    const v = new VolumeStore(":memory:");
+    const key = PublicKey.unique();
+    v.record(row(900, 100, [1, 0], key), "new");
+    v.record(row(900, 100, [1, 3], key), "new");
+    v.record(row(3600, 200, [2, 2]), "new");
+    v.record(row(3600, 300, [4, 0]), "majors");
+    const { expiries } = v.report(0);
+    expect(expiries.map((e) => [e.expiry, e.rounds, e.calls, e.stake_sol, e.at_risk_sol])).toEqual([
+      ["15m", 1, 2, 4, 1], ["1h", 2, 3, 8, 2], ["4h", 0, 0, 0, 0], ["24h", 0, 0, 0, 0], ["7d", 0, 0, 0, 0],
+    ]);
+    expect(expiries[1].by_category).toEqual({ new: { rounds: 1, calls: 2, stake_sol: 4, at_risk_sol: 1 }, majors: { rounds: 1, calls: 1, stake_sol: 4, at_risk_sol: 1 } });
+    expect(v.report(250).expiries.map((e) => e.stake_sol)).toEqual([0, 4, 0, 0, 0]);
   });
 });
 
@@ -290,6 +331,11 @@ describe("round actions", () => {
     // Refund delay is max(1h, duration)
     expect(act({}, 1000 + 3600)).toBe("cancel");
     expect(act({ duration: bn(DAY), endTs: bn(1000 + DAY) }, 1000 + DAY - 1)).toBe("lock");
+  });
+  it("rounds from before the caps are refunded at once", () => {
+    expect(act({ maxMoveBps: 0 }, 1)).toBe("cancel");
+    expect(act({ maxMoveBps: 0, status: { locked: {} } }, 1001)).toBe("cancel");
+    expect(act({ maxMoveBps: 0, status: { cancelled: {} } }, 1001)).toBe("none");
   });
   it("locked", () => {
     const locked = { status: { locked: {} } };
@@ -311,6 +357,93 @@ describe("round actions", () => {
     expect(needsSamples(round({}), 690, 300, 10)).toBe(true);
     expect(needsSamples(round({}), 1011, 300, 10)).toBe(false);
     expect(needsSamples(round({ status: { locked: {} } }), 4500, 300, 10)).toBe(true);
+  });
+});
+
+describe("dead tokens", () => {
+  const bn = (n: number | bigint) => new anchor.BN(n.toString());
+  const [mint, key] = [PublicKey.unique(), PublicKey.unique()];
+  const SOL = 1_000_000_000n;
+  const [LOCK, END] = [1000, 1000 + 3600];
+  type Quote = number | "none" | "outage" | [number, number];
+
+  /** Runs the keeper's own jobs every 10 seconds through a 1h round of a token that starts at $1. */
+  async function run(quote: (ts: number) => Quote, { until = END + 3700, down = () => false }: { until?: number; down?: (ts: number) => boolean } = {}) {
+    let now = LOCK;
+    const account = {
+      mint, duration: bn(3600), id: bn(0), status: { locked: {} }, openTs: bn(100), lockTs: bn(LOCK), endTs: bn(END), settledTs: bn(0),
+      startPrice: bn(toOnChain(1)), maxMoveBps: 5000, upStake: bn(SOL), downStake: bn(SOL), upAtRisk: bn(SOL), downAtRisk: bn(SOL), upCount: 1, downCount: 1, owed: bn(2n * SOL),
+    };
+    const ended: { how: "settled" | "refunded"; price: bigint; at: number }[] = [];
+    const finish = (how: "settled" | "refunded", price: bigint) => ended.push({ how, price, at: now });
+    const chain = {
+      now: async () => now, signer: { publicKey: key },
+      rounds: async (status: string) => (status === "locked" && !ended.length ? [{ key, account }] : []),
+      boostVault: async () => ({ currentEpoch: bn(0) }), send: async () => "",
+      ix: { settleRound: async (_: unknown, __: unknown, ___: unknown, price: bigint) => finish("settled", price), cancelRound: async () => finish("refunded", 0n) },
+    };
+    const requests: number[] = [];
+    const market = {
+      majors: [], prices: async (mints: string[]): Promise<Feed> => {
+        requests.push(now);
+        const q = quote(now);
+        if (q === "outage") throw new Error("HTTP 503");
+        const [m] = mints;
+        const none = { solUsd: 100, agreed: new Map(), rejected: [{ mint: m }] };
+        if (q === "none") return none;
+        if (typeof q === "number") return { ...none, agreed: new Map([[m, q]]), rejected: [] };
+        return { ...none, rejected: [{ mint: m, price: { usd: q[0], source: "Jupiter" }, reference: q[1] }] };
+      },
+    };
+    const cfg = { twapWindow: 300, sampleSeconds: 10, watchSeconds: 30, concurrency: 1, retentionDays: 30, callTrackingSeconds: 1, maxTracked: 1, minLiquidityUsd: 1, expiries: EXPIRIES };
+    const keeper = new Keeper(chain as never, new SampleStore(":memory:"), new HoldingStore(":memory:"), market as never,
+      new TokenStore(":memory:"), new VolumeStore(":memory:"), cfg as never);
+    for (; now <= until && !ended.length; now += 10) {
+      if (down(now)) continue;
+      await keeper.advanceRounds();
+      await keeper.sample().catch(() => {});
+    }
+    return { end: ended[0], requests };
+  }
+
+  it("a token that rugs to ~0 mid-round and then has no price pays Down in full", async () => {
+    const { end } = await run((ts) => (ts < 2000 ? 1 : ts < 2050 ? 0.0001 : "none"));
+    expect(end).toMatchObject({ how: "settled", price: toOnChain(0.0001) });
+    // After the round, and one more window for the price to come back. Long before anyone could refund it.
+    expect(end.at).toBe(END + 300);
+    for (const cap of [200, 5000, 10_000]) {
+      const f = moveFactor(toOnChain(1), end.price, cap);
+      expect(lossOf(SOL, f)).toBe(SOL);
+      expect(winOf(SOL, SOL, SOL, f)).toBe(SOL);
+    }
+  });
+  it("counts sources that disagree as a pool drains, if both are down more than 90%", async () => {
+    expect((await run((ts) => (ts < 2000 ? 1 : ts < 2100 ? [0.001, 0.05] : "none"))).end).toMatchObject({ how: "settled", price: toOnChain(0.05) });
+    expect((await run((ts) => (ts < 2000 ? 1 : ts < 2100 ? [0.001, 0.8] : "none"))).end.how).toBe("refunded");
+  });
+  it("settles a collapsed token even if the source then goes down, or the keeper does until after the refund delay", async () => {
+    const rug = (ts: number) => (ts < 2000 ? 1 : ts < 2100 ? 0.01 : "outage" as const);
+    expect((await run(rug)).end.how).toBe("settled");
+    expect((await run(rug, { down: (ts) => ts > 2200 && ts < END + 3650 })).end.how).toBe("settled");
+  });
+  it("refunds when the price wasn't collapsing: an outage, or a fall of 90% or less", async () => {
+    expect((await run((ts) => (ts < 2000 ? 1 : "outage"))).end).toMatchObject({ how: "refunded", at: END + 3600 });
+    expect((await run((ts) => (ts < 2000 ? 1 : "none"))).end.how).toBe("refunded");
+    expect((await run((ts) => (ts < 2000 ? 1 : ts < 2100 ? 0.11 : "none"))).end.how).toBe("refunded");
+  });
+  it("refunds when the fall was a glitch, or the price came back", async () => {
+    expect((await run((ts) => (ts < 2000 ? 1 : ts < 2010 ? 0.01 : "none"))).end.how).toBe("refunded");
+    expect((await run((ts) => (ts < 2000 ? 1 : ts < 2100 ? 0.01 : ts < 2200 ? 0.5 : "none"))).end.how).toBe("refunded");
+    expect((await run((ts) => (ts < 2000 ? 1 : ts < 2100 ? 0.01 : ts < END + 60 ? "outage" : 0.5))).end.how).toBe("refunded");
+  });
+  it("uses the ordinary TWAP whenever there is one", async () => {
+    expect((await run((ts) => (ts < 2000 ? 1 : 0.02))).end).toMatchObject({ how: "settled", price: toOnChain(0.02), at: END });
+    expect((await run(() => 1.5)).end).toMatchObject({ how: "settled", price: toOnChain(1.5), at: END });
+  });
+  it("asks for prices every 30 seconds between deadlines, also once the token is dead", async () => {
+    const { requests } = await run((ts) => (ts < 2000 ? 1 : ts < 2100 ? 0.0001 : "none"), { until: 4000 });
+    expect(requests.filter((ts) => ts >= 1100 && ts < 1900).length).toBeLessThanOrEqual(28);
+    expect(requests.filter((ts) => ts >= 2200 && ts < 3800).length).toBeLessThanOrEqual(55);
   });
 });
 
@@ -372,16 +505,16 @@ describe("24h $WIG minimum", () => {
 
   it("posts new wallets over the threshold, changes and closures", () => {
     const min = new Map([["new", 50n], ["dust", 9n], ["up", 30n], ["same", 5n], ["busy", 0n]]);
-    const posted = new Map([["up", { amount: 20n, used: 0n }], ["same", { amount: 5n, used: 0n }], ["gone", { amount: 7n, used: 0n }], ["busy", { amount: 7n, used: 3n }]]);
+    const posted = new Map([["up", 20n], ["same", 5n], ["gone", 7n], ["busy", 7n]]);
     expect(changes({ complete: true, min }, posted, 10n)).toEqual([
       { user: "up", amount: 30n, close: false }, { user: "gone", amount: 0n, close: true },
-      { user: "busy", amount: 0n, close: false }, { user: "new", amount: 50n, close: false },
+      { user: "busy", amount: 0n, close: true }, { user: "new", amount: 50n, close: false },
     ]);
   });
 
   it("with incomplete history, only ever lowers holdings", () => {
     const min = new Map([["new", 50n], ["up", 30n], ["down", 5n]]);
-    const posted = new Map([["up", { amount: 20n, used: 0n }], ["down", { amount: 20n, used: 0n }]]);
+    const posted = new Map([["up", 20n], ["down", 20n]]);
     expect(changes({ complete: false, min }, posted, 0n)).toEqual([{ user: "down", amount: 5n, close: false }]);
   });
 

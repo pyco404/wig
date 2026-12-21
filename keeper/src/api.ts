@@ -1,8 +1,9 @@
 import { createServer, type IncomingMessage } from "node:http";
 import { PublicKey } from "@solana/web3.js";
-import { DURATION_LABELS, type SideName } from "@wig/client";
+import { EXPIRIES, type SideName } from "@wig/client";
 import type { Keeper, OpenRequest } from "./keeper";
 import { toPublic, type TokenStore } from "./tokens";
+import type { VolumeStore } from "./volume";
 
 const MAX_BODY = 2_000;
 export class BadRequest extends Error {}
@@ -27,7 +28,7 @@ export async function readBody(req: IncomingMessage): Promise<Record<string, unk
 
 export function readOpen(b: Record<string, unknown>): OpenRequest {
   const duration = Number(b.duration);
-  if (!(duration in DURATION_LABELS)) throw new BadRequest("Pick one of the listed expiries.");
+  if (!Object.values(EXPIRIES).some((e) => e.includes(duration))) throw new BadRequest("Pick one of the listed expiries.");
   return { mint: key(b.mint), user: key(b.user), duration, ...readCall(b), holds: b.holds === true };
 }
 
@@ -56,9 +57,10 @@ function remember<T>(load: (key: string) => Promise<T>, ttl = 60_000) {
 /**
  * GET /tokens: category, launchpad, quote asset and liquidity of every token the keeper knows.
  * GET /check?mint=: whether a round may be opened for a token, and if not, why.
+ * GET /analytics?days=: volume per expiry, over all time without `days`.
  * POST /open: a transaction for the first caller to sign, which opens a round and places their call.
  */
-export function serveApi(store: TokenStore, keeper: Pick<Keeper, "check" | "openRound">, port: number, host: string) {
+export function serveApi(store: TokenStore, volume: VolumeStore, keeper: Pick<Keeper, "check" | "openRound">, port: number, host: string) {
   const check = remember((mint) => keeper.check(mint));
   return createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://keeper");
@@ -71,6 +73,11 @@ export function serveApi(store: TokenStore, keeper: Pick<Keeper, "check" | "open
       if (req.method === "GET" && url.pathname === "/check") {
         const v = await check(key(url.searchParams.get("mint")).toBase58());
         return reply(200, v.ok ? { ok: true, token: toPublic(v.token) } : v);
+      }
+      if (req.method === "GET" && url.pathname === "/analytics") {
+        const days = Number(url.searchParams.get("days") ?? 0);
+        if (!(days >= 0)) throw new BadRequest("Bad number of days.");
+        return reply(200, volume.report(days ? Math.floor(Date.now() / 1000 - days * 86400) : 0));
       }
       if (req.method === "POST" && url.pathname === "/open") {
         const opened = await keeper.openRound(readOpen(await readBody(req)));

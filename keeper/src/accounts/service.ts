@@ -1,7 +1,7 @@
 import { type Connection, PublicKey } from "@solana/web3.js";
-import { atRiskOf, DURATION_LABELS, getProgram, positionFilters, type PositionAccount, type RoundAccount, variant, winFee, type SideName, type StatusName } from "@wig/client";
+import { atRiskOf, durationLabel, getProgram, lossOf, moveFactor, positionFilters, type PositionAccount, type RoundAccount, variant, winFee, winOf, type SideName, type StatusName } from "@wig/client";
 import type { Market } from "../market";
-import { type SampleStore, twap } from "../twap";
+import { sampling, type SampleStore, twap } from "../twap";
 import type { Notifier } from "./notify";
 import { fromPrices, fromRound, type Outcome } from "./practice";
 import type { AccountStore, PracticeCall } from "./store";
@@ -20,8 +20,9 @@ export function result(r: RoundAccount, p: PositionAccount): { kind: "won" | "lo
   const status = variant<StatusName>(r.status);
   if (status !== "upWon" && status !== "downWon") return { kind: "refunded", amount: BigInt(p.stake.toString()) };
   const [up, down, atRisk] = [r.upAtRisk, r.downAtRisk, p.atRisk].map((v) => BigInt(v.toString()));
-  if (variant<SideName>(p.side) !== (status === "upWon" ? "up" : "down")) return { kind: "lost", amount: atRisk };
-  const winnings = (atRisk * (status === "upWon" ? down : up)) / (status === "upWon" ? up : down);
+  const factor = moveFactor(BigInt(r.startPrice.toString()), BigInt(r.endPrice.toString()), r.maxMoveBps);
+  if (variant<SideName>(p.side) !== (status === "upWon" ? "up" : "down")) return { kind: "lost", amount: lossOf(atRisk, factor) };
+  const winnings = status === "upWon" ? winOf(atRisk, up, down, factor) : winOf(atRisk, down, up, factor);
   return { kind: "won", amount: winnings - winFee(winnings, r.winFeeBps) };
 }
 
@@ -43,23 +44,23 @@ export class AccountService {
     if (atRisk === 0n) return "That stake is too small.";
     return this.store.placePractice({
       wallet, round: o.round, mint: r.mint.toBase58(), duration: r.duration.toNumber(), roundId: r.id.toNumber(), side: o.side, stake: o.stake, atRisk,
-      risk: o.risk, lockTs: r.lockTs.toNumber(), endTs: r.endTs.toNumber(), placedTs: now,
+      risk: o.risk, maxMoveBps: r.maxMoveBps, lockTs: r.lockTs.toNumber(), endTs: r.endTs.toNumber(), placedTs: now,
     });
   }
 
   /** Records prices around the start and end of practice rounds, in case the real round doesn't run. */
   async sample() {
     const now = this.now();
-    const { twapWindow: w, sampleSeconds: s } = this.opts;
-    const due = this.store.openPractice().filter((c) => [c.lockTs, c.endTs].some((t) => now >= t - w - s && now <= t + s));
+    const s = this.opts.sampleSeconds;
+    const due = this.store.openPractice().filter((c) => [c.lockTs, c.endTs].some((t) => now >= t - sampling(c.duration, this.opts).window - s && now <= t + s));
     const mints = [...new Set(due.map((c) => c.mint))];
     if (!mints.length) return;
     for (const [mint, price] of (await this.market.prices(mints)).agreed) this.samples.add(mint, now, price);
   }
 
   private price(c: PracticeCall, at: number) {
-    const { twapWindow: w, sampleSeconds: s } = this.opts;
-    return twap(this.samples.range(c.mint, at - w, at), at, w, s);
+    const { window, every } = sampling(c.duration, this.opts);
+    return twap(this.samples.range(c.mint, at - window, at), at, window, every);
   }
 
   async settlePractice() {
@@ -100,12 +101,12 @@ export class AccountService {
       const positions = (await this.program.account.position.all([positionFilters.round(publicKey)])).map((p) => p.account as PositionAccount);
       for (const p of positions.filter((x) => listening.has(x.user.toBase58()))) {
         const mint = r.mint.toBase58();
-        const name = `$${(await this.symbols([mint])).get(mint) ?? mint.slice(0, 6)} ${DURATION_LABELS[r.duration.toNumber()] ?? ""}`.trim();
+        const name = `$${(await this.symbols([mint])).get(mint) ?? mint.slice(0, 6)} ${durationLabel(r.duration.toNumber())}`;
         const { kind, amount } = result(r as RoundAccount, p);
         const [user, call] = [p.user.toBase58(), variant<SideName>(p.side) === "up" ? "Up" : "Down"];
         await this.notifier.send(user, kind === "won"
           ? { title: `You called ${name} right`, body: `${call} won. +${sol(amount)} SOL is ready to claim.`, path: "/calls" }
-          : kind === "lost" ? { title: `${name} went the other way`, body: `You called ${call} and lost ${sol(amount)} SOL.${p.risk < 100 ? " The rest of your stake is ready to claim." : ""}`, path: "/calls" }
+          : kind === "lost" ? { title: `${name} went the other way`, body: `You called ${call} and lost ${sol(amount)} SOL.${amount < BigInt(p.stake.toString()) ? " The rest of your stake is ready to claim." : ""}`, path: "/calls" }
           : { title: `${name} was refunded`, body: `Your ${sol(amount)} SOL stake is ready to claim.`, path: "/calls" });
       }
     }

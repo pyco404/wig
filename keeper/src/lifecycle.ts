@@ -7,6 +7,8 @@ export function nextAction(r: RoundAccount, now: number, retention: number): Rou
   const status = variant<StatusName>(r.status);
   const delay = refundDelay(r.duration.toNumber());
   const [lock, end] = [r.lockTs.toNumber(), r.endTs.toNumber()];
+  // From before winnings depended on how far the price goes. These can only be refunded.
+  if (r.maxMoveBps === 0 && (status === "open" || status === "locked")) return "cancel";
   if (status === "open") {
     if (now < lock) return "none";
     if (r.upAtRisk.isZero() || r.downAtRisk.isZero() || now >= lock + delay) return "cancel";

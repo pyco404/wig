@@ -1,8 +1,9 @@
+import type { Category } from "@wig/client";
 import type { JupiterToken } from "./jupiter";
 import { MAJORS } from "./majors";
 
 /** `new` and `established` are filtered from Jupiter's most traded tokens. `majors` is a fixed list. */
-export type Category = "new" | "established" | "majors";
+export type { Category };
 
 export const volume = (t: JupiterToken) => (t.stats24h?.buyVolume ?? 0) + (t.stats24h?.sellVolume ?? 0);
 
