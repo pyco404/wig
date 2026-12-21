@@ -5,6 +5,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
+    "brand": "tsx scripts/brand.mts",
     "typecheck": "tsc --noEmit",
     "e2e": "tsx e2e/browser.mts && tsx e2e/email.mts"
   },

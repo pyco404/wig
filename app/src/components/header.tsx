@@ -36,8 +36,8 @@ export function Header() {
     <header className="border-b border-line">
       <div className="mx-auto flex max-w-[1500px] flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
         <Link href="/" className="flex min-h-11 items-center gap-2.5">
-          <span className="size-3 rounded-full bg-accent" aria-hidden />
-          <span className="font-head text-xl font-bold">wig.fun</span>
+          {/* eslint-disable-next-line @next/next/no-img-element -- a small static SVG */}
+          <img src="/brand/logo-mark.svg" alt="wig.fun" width={36} height={28} className="h-7 w-auto shrink-0" />
           <span className="hidden text-sm text-muted sm:inline">Where&apos;s It Going?</span>
         </Link>
         <nav aria-label="Main" className="order-last flex w-full gap-1 overflow-x-auto md:order-none md:w-auto">
