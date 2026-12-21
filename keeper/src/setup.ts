@@ -29,7 +29,7 @@ else {
   const { wigMint } = await chain.config();
   const { owner } = (await connection.getAccountInfo(wigMint))!;
   await chain.send(await chain.ix.initStaking(admin.publicKey, wigMint, owner));
-  console.log("Created the $WIG stake vault.");
+  console.log("Created the $WIG stake vault and boost pot.");
 }
 const c = await chain.config();
-console.log(`admin ${c.admin}\nkeeper ${c.keeper}\n$WIG mint ${c.wigMint}\nboost cap ${Number(c.maxBoostPerEpoch) / 1e9} SOL per wallet per epoch\nstake vault ${pda.stakeVault()}\nBoostVault (send creator fees here) ${pda.boostVault()}`);
+console.log(`admin ${c.admin}\nkeeper ${c.keeper}\n$WIG mint ${c.wigMint}\nboost cap ${Number(c.maxBoostPerEpoch) / 1e9} SOL per wallet per epoch\nstake vault ${pda.stakeVault()}\nboost pot ${pda.boostWig()}`);

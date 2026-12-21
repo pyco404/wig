@@ -6,6 +6,8 @@ import { divergence, vet } from "../src/feed";
 import type { JupiterToken } from "../src/jupiter";
 import { needsSamples, nextAction } from "../src/lifecycle";
 import { eligible } from "../src/listing";
+import { split } from "../src/distributor";
+import { checkQuote } from "../src/swap";
 import { SampleStore, toOnChain, twap } from "../src/twap";
 
 const every10 = (from: number, to: number, price: (ts: number) => number) =>
@@ -122,5 +124,26 @@ describe("round actions", () => {
     expect(needsSamples(round({}), 690, 300, 10)).toBe(true);
     expect(needsSamples(round({}), 1011, 300, 10)).toBe(false);
     expect(needsSamples(round({ status: { locked: {} } }), 4500, 300, 10)).toBe(true);
+  });
+});
+
+describe("fee swaps", () => {
+  it("splits into equal chunks that add up exactly", () => {
+    expect(split(10n, 3)).toEqual([3n, 3n, 4n]);
+    expect(split(6n, 1)).toEqual([6n]);
+    expect(split(2n, 6)).toEqual([2n]);
+    expect(split(0n, 6)).toEqual([]);
+    expect(split(-5n, 6)).toEqual([]);
+    expect(split(1_234_567_891n, 7).reduce((a, b) => a + b)).toBe(1_234_567_891n);
+  });
+  it("accepts quotes within 1% and refuses the rest", () => {
+    const quote = (over = {}) => ({ outAmount: "1000000", otherAmountThreshold: "990000", slippageBps: 100, priceImpactPct: "0.004", ...over });
+    expect(() => checkQuote(quote())).not.toThrow();
+    expect(() => checkQuote(quote({ priceImpactPct: "-0.002" }))).not.toThrow();
+    expect(() => checkQuote(quote({ slippageBps: 101 }))).toThrow("slippage");
+    expect(() => checkQuote(quote({ otherAmountThreshold: "970000" }))).toThrow("minimum output");
+    expect(() => checkQuote(quote({ outAmount: "0", otherAmountThreshold: "0" }))).toThrow();
+    expect(() => checkQuote(quote({ priceImpactPct: "0.0101" }))).toThrow("impact");
+    expect(() => checkQuote(quote({ priceImpactPct: "oops" }))).toThrow("impact");
   });
 });

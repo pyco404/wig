@@ -11,6 +11,8 @@ import { pda, PROGRAM_ID, variant, type SideName } from "@wig/client";
 import { Chain } from "../src/chain";
 import { config } from "../src/config";
 import { Keeper } from "../src/keeper";
+import { Distributor } from "../src/distributor";
+import { TestSwapper } from "../src/swap";
 import { SampleStore } from "../src/twap";
 
 const keep = process.argv.includes("--keep");
@@ -58,6 +60,18 @@ await boss.send(await boss.ix.initStaking(admin.publicKey, wigMint, TOKEN_PROGRA
 // Real mainnet mints, so the frontend can show real token details in --keep mode.
 const token = "9BB6NFEcjBCtnNLFko2FqVQBq8HHM13kCyYcdQbgpump";
 const lonely = "2qEHjDLDLbuBgRYvsxhc5D6uDWAivNFZGan56P1tpump";
+// Creator fees: 6 SOL, swapped in 3 chunks for $WIG the admin holds.
+const fees = Keypair.generate();
+await boss.send(SystemProgram.transfer({ fromPubkey: admin.publicKey, toPubkey: fees.publicKey, lamports: 6n * SOL + SOL / 20n }));
+const dealerAta = (await getOrCreateAssociatedTokenAccount(connection, admin, wigMint, admin.publicKey)).address;
+await mintTo(connection, admin, wigMint, dealerAta, admin, 100_000_000n * 1_000_000n);
+const wigToken = { mint: wigMint, tokenProgram: TOKEN_PROGRAM_ID, decimals: 6 };
+const distributor = new Distributor(
+  as(fees),
+  new TestSwapper(connection, fees, admin, wigToken, async () => BigInt((await boss.config()).wigPrice.toString())),
+  wigToken, { chunks: 3, keep: SOL / 20n, minimum: SOL / 100n, leadSeconds: 0 },
+);
+
 const durations = keep ? [15, 3600, 14400, 86400, 604800, 2592000] : [15];
 const born = Date.now();
 const keeperChain = as(keeperKey);
@@ -90,7 +104,8 @@ await Promise.all([
   call(up2, round, "up", 2n * SOL, 50),
   call(down, round, "down", 4n * SOL, 25),
   call(solo, oneSided, "up", 3n * SOL, 100),
-  boss.send(SystemProgram.transfer({ fromPubkey: admin.publicKey, toPubkey: pda.boostVault(), lamports: 6n * SOL })),
+  // 6 SOL at 0.000001 SOL each
+  distributor.runOnce().then((raw) => assert.equal(raw, 6_000_000n * 1_000_000n)),
 ]);
 console.log("calls placed");
 await assert.rejects(call(up2, round, "down", SOL, 5), /already in use/);
@@ -130,12 +145,13 @@ const epoch = await until("epoch funding", 75, async () => {
   return e.funded && e;
 });
 const c = as(up1);
-await c.send(await c.ix.claimBoost(up1.publicKey, round, epochId));
+await c.send(await c.ix.claimBoost(up1.publicKey, round, epochId, wigMint, TOKEN_PROGRAM_ID));
 const position = await program.account.position.fetch(pda.position(round, up1.publicKey));
 // Staked $WIG worth 0.4 SOL caps the 1 SOL at risk.
 const expected = (4n * SOL / 10n) * BigInt(epoch.pot.toString()) / BigInt(epoch.totalAtRisk.toString());
 assert.equal(BigInt(position.boostPaid.toString()), expected);
-console.log(`boost correct: ${Number(expected) / 1e9} SOL from a ${Number(epoch.pot) / 1e9} SOL pot`);
+assert.equal((await stakeOf()).amount.toString(), (400_000n * 1_000_000n + expected).toString());
+console.log(`boost correct: ${Number(expected) / 1e6} $WIG from a ${Number(epoch.pot) / 1e6} $WIG pot, auto-staked`);
 
 // Unstake with the short build's 20s cooldown.
 await c.send(await c.ix.requestUnstake(up1.publicKey, 400_000n * 1_000_000n));

@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "start": "tsx src/main.ts",
+    "distribute": "tsx src/distribute.ts",
     "setup": "tsx src/setup.ts",
     "prices": "tsx src/check-prices.ts",
     "typecheck": "tsc -p .",

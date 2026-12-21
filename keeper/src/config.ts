@@ -28,6 +28,12 @@ export const config = {
   maxDeviation: num("MAX_SOURCE_DEVIATION", 0.1),
   retentionDays: num("ROUND_RETENTION_DAYS", 30),
   dbPath: str("DB_PATH", "./keeper.db"),
+  distribution: {
+    chunks: num("SWAP_CHUNKS", 6),
+    leadSeconds: num("SWAP_LEAD_SECONDS", 3600),
+    keep: BigInt(Math.round(num("DISTRIBUTION_KEEP_SOL", 0.05) * 1e9)),
+    minimum: BigInt(Math.round(num("DISTRIBUTION_MIN_SOL", 0.05) * 1e9)),
+  },
   jupiterApiKey: process.env.JUPITER_API_KEY || null,
 };
 
