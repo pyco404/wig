@@ -1,24 +1,25 @@
 "use client";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { pda } from "@wig/client";
+import { StakePanel } from "@/components/stake-panel";
 import { Empty, Page } from "@/components/ui";
-import { useBoost, useNow, useWig } from "@/lib/chain";
+import { useBoost, useNow, useStake } from "@/lib/chain";
 import { sol, span } from "@/lib/format";
 
 export default function BoostPage() {
   const { publicKey } = useWallet();
   const { data: boost, isError } = useBoost();
-  const wig = useWig().data;
+  const stake = useStake().data;
   const now = useNow();
   const stats = boost && [
     ["Boost pot", `${sol(boost.pot)} SOL`, "Goes to the epoch below when it closes"],
     [`Epoch ${boost.epoch.id} closes in`, now ? span(boost.epoch.endTs - now) : "–", "A new epoch starts every 24 hours"],
     ["At risk this epoch", `${sol(boost.epoch.totalAtRisk)} SOL`, "Winners and losers, in rounds settled so far"],
-    ["Your $WIG", publicKey ? (wig ? wig.whole.toLocaleString("en-US", { maximumFractionDigits: 0 }) : "–") : "Not connected",
-      wig ? `Boosts up to ${sol(wig.value)} SOL at risk per call` : "Connect to see your limit"],
+    ["Your boost capacity", publicKey ? (stake ? `${sol(stake.free)} SOL` : "–") : "Not connected",
+      stake ? `${sol(stake.used)} of ${sol(stake.value)} SOL in use by open calls` : "Connect to see yours"],
   ];
   return (
-    <Page title="$WIG Boost" intro="60% of $WIG creator fees go into the boost pot. Every day it's shared with people whose calls were right and who hold $WIG.">
+    <Page title="$WIG Boost" intro="60% of $WIG creator fees go into the boost pot. Every day it's shared with people whose calls were right and who stake $WIG.">
       {stats ? (
         <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {stats.map(([label, value, note]) => (
@@ -26,12 +27,15 @@ export default function BoostPage() {
           ))}
         </dl>
       ) : <section className="panel"><Empty>{isError ? "Couldn't load the boost vault. Retrying." : "Loading…"}</Empty></section>}
+      <StakePanel />
       <section className="panel space-y-3 p-5">
         <h2 className="text-lg font-bold">How your share is worked out</h2>
         <p className="num rounded-[10px] border border-line bg-bg p-3 text-sm">your boost = eligible at-risk ÷ all at-risk in the epoch × pot</p>
         <ul className="max-w-[70ch] list-disc space-y-2 pl-5 text-sm text-muted">
-          <li>Eligible at-risk is the smaller of what you put at risk and the value of the $WIG in your wallet.</li>
-          <li>Your $WIG is checked when you call and again when you claim. The lower value counts.</li>
+          <li>Eligible at-risk is the smaller of what you put at risk and the value of your staked $WIG that no other open call is using.</li>
+          <li>An open call keeps its share of your stake in use until its round settles or is cancelled.</li>
+          <li>Your stake is checked when you call and again when you claim. The lower value counts.</li>
+          <li>One wallet can receive up to {boost ? sol(boost.cap) : "–"} SOL of boost per epoch.</li>
           <li>A call counts in the epoch its round settles in.</li>
           <li>You have 7 days to claim once an epoch is funded. What&apos;s left goes back into the pot.</li>
         </ul>

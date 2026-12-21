@@ -5,23 +5,25 @@ import { DURATION_LABELS } from "@wig/client";
 import { useMemo } from "react";
 import { ConnectButton } from "@/components/header";
 import { Avatar, Empty, Notice, Page, SideTag } from "@/components/ui";
-import { useBoost, useNow, usePositions, useProgram, useRounds, useSend, useTokens, useWig } from "@/lib/chain";
+import { useBoost, useNow, usePositions, useProgram, useRounds, useSend, useTokens, useStake } from "@/lib/chain";
 import { sol, span } from "@/lib/format";
 import { isFinal, profit, winner } from "@/lib/game";
 import type { Epoch, Position, Round, Token } from "@/lib/types";
 
-function Row({ p, r, token, epoch }: { p: Position; r?: Round; token?: Token; epoch?: Epoch }) {
+function Row({ p, r, token, epoch, cap }: { p: Position; r?: Round; token?: Token; epoch?: Epoch; cap: bigint }) {
   const { publicKey } = useWallet();
   const { ix } = useProgram();
-  const wig = useWig().data;
+  const stake = useStake().data;
   const now = useNow();
   const send = useSend();
   const net = profit(p, r);
   const canClaim = !!r && isFinal(r) && !p.claimed && p.stake + (net ?? 0n) > 0n;
   const won = r ? winner(r) === p.side : p.boostEpoch !== null;
   const boostOpen = won && !p.boostClaimed && p.eligible > 0n && !!epoch?.funded && !epoch.expired && now <= epoch.claimDeadline;
-  const holding = wig && wig.value < p.eligible ? wig.value : p.eligible;
-  const boost = boostOpen && epoch.totalAtRisk > 0n ? (holding * epoch.pot) / epoch.totalAtRisk : 0n;
+  const backed = stake && stake.value < p.eligible ? stake.value : p.eligible;
+  const share = boostOpen && epoch.totalAtRisk > 0n ? (backed * epoch.pot) / epoch.totalAtRisk : 0n;
+  const room = cap - (epoch ? stake?.received.get(epoch.id) ?? 0n : 0n);
+  const boost = share < room ? share : room > 0n ? room : 0n;
   const status = !r ? "Settled"
     : r.status === "open" ? (now < r.lockTs ? `Locks in ${span(r.lockTs - now)}` : "Locking…")
     : r.status === "locked" ? (now < r.endTs ? `Ends in ${span(r.endTs - now)}` : "Settling…")
@@ -44,16 +46,16 @@ function Row({ p, r, token, epoch }: { p: Position; r?: Round; token?: Token; ep
       </p>
       <div className="flex min-w-40 justify-end">
         {canClaim ? (
-          <button onClick={() => send.mutate([ix.claim(publicKey!, key)])} disabled={send.isPending} className="btn bg-accent font-semibold text-bg">
+          <button onClick={() => send.mutate([ix.claim(publicKey!, key, stake?.exists ?? false)])} disabled={send.isPending || !stake} className="btn bg-accent font-semibold text-bg">
             {send.isPending ? "Claiming…" : `Claim ${sol(p.stake + net!)} SOL`}
           </button>
         ) : boost > 0n ? (
-          <button onClick={() => send.mutate([ix.claimBoost(publicKey!, key, epoch!.id, wig?.address ?? null)])} disabled={send.isPending}
+          <button onClick={() => send.mutate([ix.claimBoost(publicKey!, key, epoch!.id)])} disabled={send.isPending}
             className="btn border border-accent font-semibold text-accent">
             {send.isPending ? "Claiming…" : `Claim ${sol(boost)} boost`}
           </button>
         ) : p.claimed ? (
-          <span className="text-sm text-muted">{boostOpen ? "Hold $WIG to claim boost" : won && p.eligible > 0n && !p.boostClaimed && !epoch?.funded ? "Boost after epoch ends" : "Claimed"}</span>
+          <span className="text-sm text-muted">{boostOpen ? (room > 0n ? "Stake $WIG to claim boost" : "Boost limit reached") : won && p.eligible > 0n && !p.boostClaimed && !epoch?.funded ? "Boost after epoch ends" : "Claimed"}</span>
         ) : null}
       </div>
       {send.isError && <div className="w-full"><Notice error>{send.error.message}</Notice></div>}
@@ -79,7 +81,7 @@ export default function CallsPage() {
           <ul>{rows.map((p) => {
             const r = byKey.get(p.round);
             const epochId = p.boostEpoch ?? r?.boostEpoch;
-            return <Row key={p.key} p={p} r={r} token={r && tokens?.get(r.mint)} epoch={boost?.epochs.find((e) => e.id === epochId)} />;
+            return <Row key={p.key} p={p} r={r} cap={boost?.cap ?? 0n} token={r && tokens?.get(r.mint)} epoch={boost?.epochs.find((e) => e.id === epochId)} />;
           })}</ul>
         ) : (
           <Empty>{positions.isError ? "Couldn't load your calls. Retrying." : positions.isPending || !rounds ? "Loading…" : "You haven't called anything yet. Pick a token on Rounds."}</Empty>

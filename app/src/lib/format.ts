@@ -14,6 +14,14 @@ export function parseSol(text: string): bigint | null {
   return v > 0n ? v : null;
 }
 
+/** Like parseSol, for a token with `decimals` places. Accepts thousands separators. */
+export function parseUnits(text: string, decimals: number): bigint | null {
+  const m = /^(\d{0,15})(?:\.(\d*))?$/.exec(text.trim().replaceAll(",", ""));
+  if (!m || (!m[1] && !m[2]) || (m[2]?.length ?? 0) > decimals) return null;
+  const v = BigInt((m[1] || "0") + (m[2] ?? "").padEnd(decimals, "0"));
+  return v > 0n ? v : null;
+}
+
 const SUB = "₀₁₂₃₄₅₆₇₈₉";
 /** Meme-token prices: $0.0₅1234 means five zeros after the point. */
 export function usd(p: number | null): string {

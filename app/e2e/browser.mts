@@ -1,8 +1,9 @@
 // Drives the UI in Chrome against `pnpm e2e --keep` in /keeper and a localnet build of the app on :3000.
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { Connection, Keypair, PublicKey, Transaction } from "@solana/web3.js";
-import { getProgram, instructions } from "@wig/client";
+import { getProgram, instructions, pda } from "@wig/client";
+import { getOrCreateAssociatedTokenAccount, mintTo } from "@solana/spl-token";
 import { chromium } from "playwright-core";
 
 const out = process.env.SHOTS ?? "./e2e/shots";
@@ -50,13 +51,32 @@ try {
     await page.screenshot({ path: `${out}/${file}.png`, fullPage: true });
   }
 
+  // Stake $WIG in the UI, unstake a quarter, and withdraw after the short build's 20s cooldown.
+  const admin = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(process.env.ADMIN_KEY!, "utf8"))));
+  const program = getProgram(connection);
+  const { wigMint } = await program.account.config.fetch(pda.config());
+  const ata = await getOrCreateAssociatedTokenAccount(connection, admin, wigMint, address);
+  await mintTo(connection, admin, wigMint, ata.address, admin, 1_000_000n * 1_000_000n);
+  await page.getByText("In wallet").locator("..").getByText("1,000,000").waitFor({ timeout: 45_000 });
+  await page.getByRole("button", { name: "Max" }).click();
+  await page.getByRole("button", { name: "Stake $WIG" }).click();
+  await page.getByText("Staked.", { exact: true }).waitFor({ timeout: 20_000 });
+  await page.getByRole("button", { name: "unstake", exact: true }).click();
+  await page.getByLabel("Amount to unstake").fill("250,000");
+  await page.getByRole("button", { name: "Start 7 day unstake" }).click();
+  await page.getByText("Ready to withdraw in").waitFor({ timeout: 20_000 });
+  await page.screenshot({ path: `${out}/staking.png`, fullPage: true });
+  await page.getByRole("button", { name: /^Withdraw 250,000/ }).click({ timeout: 45_000 });
+  await page.getByText("Withdrawn to your wallet.").waitFor({ timeout: 20_000 });
+  const stake = await program.account.userStake.fetch(pda.stake(address));
+  assert.equal(stake.amount.toString(), "750000000000");
+
   // A whole 15s round: call Up in the UI, someone else calls Down, Up wins, claim in the UI.
   await page.getByRole("navigation").getByRole("link", { name: "Rounds" }).click();
   await page.getByRole("button", { name: /Fartcoin/ }).first().click();
   await page.getByRole("button", { name: "15s" }).click();
   const rival = Keypair.generate();
   await connection.confirmTransaction(await connection.requestAirdrop(rival.publicKey, 5e9), "confirmed");
-  const program = getProgram(connection);
   const mine = async () =>
     (await program.account.position.all([{ memcmp: { offset: 40, bytes: address.toBase58() } }])).map((p) => p.account);
   for (let tries = 0; (await mine()).length < 2; tries++) {
@@ -67,16 +87,25 @@ try {
     await page.getByText("You called").waitFor({ timeout: 6000 }).catch(() => {});
   }
   const short = (await mine()).sort((a, b) => b.placedTs.cmp(a.placedTs))[0];
-  const tx = new Transaction().add(await instructions(program).placeCall(rival.publicKey, short.round, "down", 1_000_000_000n, 100, null));
+  const tx = new Transaction().add(await instructions(program).placeCall(rival.publicKey, short.round, "down", 1_000_000_000n, 100, false));
   tx.feePayer = rival.publicKey;
   tx.recentBlockhash = (await connection.getLatestBlockhash()).blockhash;
   tx.sign(rival);
   await connection.sendRawTransaction(tx.serialize());
-  await page.getByText(/ends in\s*0m/).waitFor({ timeout: 30_000 }).catch(() => {});
+  // Once it locks, the call panel moves on to the next open round and this one is under Live.
+  await page.getByRole("button", { name: /^Live\s*[1-9]/ }).click({ timeout: 30_000 });
+  await page.getByText(/ends in\s*0m/).waitFor({ timeout: 10_000 });
+  await page.getByRole("cell", { name: /you$/ }).waitFor({ timeout: 10_000 });
+  await page.getByRole("button", { name: /^Call (Up|Down) on|^Calls closed/ }).waitFor();
+  await page.screenshot({ path: `${out}/live.png`, fullPage: true });
   await page.getByRole("navigation").getByRole("link", { name: "My calls" }).click();
   // 1 SOL at the default 25% risk against 1 SOL at risk: 1 back, 1 won.
   await page.getByRole("button", { name: "Claim 2 SOL" }).click({ timeout: 45_000 });
-  await page.getByText("Claimed", { exact: true }).waitFor({ timeout: 20_000 });
+  // The epoch closes within 45 seconds and the keeper funds it on its next pass.
+  await page.getByRole("button", { name: /^Claim .* boost$/ }).click({ timeout: 100_000 });
+  await page.getByText(/^\+.* boost$/).waitFor({ timeout: 20_000 });
+  const paid = (await mine()).find((p) => p.round.equals(short.round))!.boostPaid;
+  assert(Number(paid) > 0 && Number(paid) <= 5e9, `boost paid ${paid}`);
   await page.screenshot({ path: `${out}/claimed.png`, fullPage: true });
 
   await page.setViewportSize({ width: 390, height: 844 });
@@ -91,6 +120,7 @@ try {
   assert.deepEqual(small, [], "buttons under 44px");
   console.log("UI E2E PASSED");
 } catch (e) {
+  console.log("alerts on page:", await page.getByRole("alert").allInnerTexts());
   await page.screenshot({ path: `${out}/failure.png`, fullPage: true });
   throw e;
 } finally {

@@ -3,7 +3,7 @@ import { useWallet } from "@solana/wallet-adapter-react";
 import { PublicKey } from "@solana/web3.js";
 import { atRiskOf, estimateWin, type SideName } from "@wig/client";
 import { useState } from "react";
-import { useBalance, useBoost, useNow, usePositions, useProgram, useSend, useWig } from "@/lib/chain";
+import { useBalance, useBoost, useNow, usePositions, useProgram, useSend, useStake } from "@/lib/chain";
 import { parseSol, sol } from "@/lib/format";
 import { other } from "@/lib/game";
 import type { Round } from "@/lib/types";
@@ -17,7 +17,7 @@ export function CallPanel({ round, symbol }: { round: Round | null; symbol: stri
   const { ix } = useProgram();
   const now = useNow();
   const boost = useBoost().data;
-  const wig = useWig().data;
+  const stakeInfo = useStake().data;
   const balance = useBalance().data;
   const send = useSend();
   const [side, setSide] = useState<SideName>("up");
@@ -29,16 +29,16 @@ export function CallPanel({ round, symbol }: { round: Round | null; symbol: stri
   const atRisk = stake ? atRiskOf(stake, risk) : 0n;
   const win = round ? estimateWin(atRisk, round.atRisk[side], round.atRisk[other(side)]) : 0n;
   // Assumes this round settles in the current epoch, with nothing else added before then.
-  const eligible = min(atRisk, wig?.value ?? 0n);
+  const eligible = min(atRisk, stakeInfo?.free ?? 0n);
   const counted = (boost?.epoch.totalAtRisk ?? 0n) + (round ? round.atRisk.up + round.atRisk.down : 0n) + atRisk;
-  const boostEst = boost && counted > 0n ? (eligible * boost.pot) / counted : 0n;
+  const boostEst = boost && counted > 0n ? min((eligible * boost.pot) / counted, boost.cap) : 0n;
 
   const open = round?.status === "open" && now < round.lockTs;
   const tooMuch = stake !== null && balance !== undefined && stake > balance;
   const name = side === "up" ? "Up" : "Down";
   const submit = () => {
-    if (!round || !publicKey || !stake) return;
-    send.mutate([ix.placeCall(publicKey, new PublicKey(round.key), side, stake, risk, wig?.address ?? null)]);
+    if (!round || !publicKey || !stake || !stakeInfo) return;
+    send.mutate([ix.placeCall(publicKey, new PublicKey(round.key), side, stake, risk, stakeInfo?.exists ?? false)]);
   };
 
   return (
@@ -100,9 +100,9 @@ export function CallPanel({ round, symbol }: { round: Round | null; symbol: stri
             <div><dt>+ $WIG boost (est.)</dt><dd className="text-accent">+{sol(boostEst)} SOL</dd></div>
             <div><dt>If wrong you keep</dt><dd>{sol((stake ?? 0n) - atRisk)} SOL</dd></div>
           </dl>
-          <p className="text-xs text-muted">Boost applies up to the $WIG you hold. Flat price or empty other side = full refund.</p>
+          <p className="text-xs text-muted">Boost applies up to the $WIG you stake. Flat price or empty other side = full refund.</p>
           {publicKey ? (
-            <button onClick={submit} disabled={!open || !stake || atRisk === 0n || tooMuch || send.isPending}
+            <button onClick={submit} disabled={!open || !stake || atRisk === 0n || tooMuch || !stakeInfo || send.isPending}
               className="btn min-h-13 w-full bg-accent font-head text-lg font-bold text-bg hover:bg-accent/90">
               {send.isPending ? "Confirming…" : !round ? "No open round" : !open ? "Calls closed" : `Call ${name} on $${symbol}`}
             </button>

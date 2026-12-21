@@ -7,15 +7,46 @@ import { Empty, SideTag } from "./ui";
 
 const perSol = (mine: bigint, theirs: bigint) => (mine === 0n ? null : Number(theirs) / Number(mine));
 
-export function RoundPanel({ round, symbol, duration, me }: { round: Round | null; symbol: string; duration: number; me: string | null }) {
+type Tab = "open" | "live";
+
+export function RoundPanel({ round, symbol, duration, me, tab, onTab, live, onLive }: {
+  round: Round | null; symbol: string; duration: number; me: string | null;
+  tab: Tab; onTab: (t: Tab) => void; live: Round[]; onLive: (key: string) => void;
+}) {
   const now = useNow();
   const callers = usePositions(round ? { round: round.key } : null);
   const title = `$${symbol} · ${DURATION_LABELS[duration]} round`;
+  const tabs = (
+    <div className="mb-4 space-y-3">
+      <div role="group" aria-label="Rounds to show" className="flex gap-2">
+        {(["open", "live"] as const).map((t) => (
+          <button key={t} onClick={() => onTab(t)} aria-pressed={tab === t}
+            className={`btn text-sm ${tab === t ? "border border-accent text-accent" : "border border-line text-muted hover:text-ink"}`}>
+            {t === "open" ? "Open for calls" : <>Live <span className="num ml-1.5">{live.length}</span></>}
+          </button>
+        ))}
+      </div>
+      {tab === "live" && live.length > 1 && (
+        <div role="group" aria-label="Live rounds" className="flex gap-2 overflow-x-auto p-0.5">
+          {live.map((r) => (
+            <button key={r.key} onClick={() => onLive(r.key)} aria-pressed={r.key === round?.key}
+              className={`btn num shrink-0 text-xs ${r.key === round?.key ? "border border-ink text-ink" : "border border-line text-muted hover:text-ink"}`}>
+              #{r.id} · {now === 0 ? "" : r.endTs > now ? `${span(r.endTs - now)} left` : "settling"}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
   if (!round) {
     return (
       <section aria-labelledby="round" className="panel p-4 sm:p-5">
+        {tabs}
         <h2 id="round" className="text-lg font-bold">{title}</h2>
-        <Empty>No round is taking calls for this token and expiry. Pick another expiry, or a token from the list.</Empty>
+        <Empty>
+          {tab === "live" ? "No live rounds. A round goes live when its calls close with both sides called."
+            : "No round is taking calls for this token and expiry. Pick another expiry, or a token from the list."}
+        </Empty>
       </section>
     );
   }
@@ -28,9 +59,10 @@ export function RoundPanel({ round, symbol, duration, me }: { round: Round | nul
   const [upPays, downPays] = [perSol(up, down), perSol(down, up)];
   return (
     <section aria-labelledby="round" className="panel p-4 sm:p-5">
+      {tabs}
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
         <div>
-          <h2 id="round" className="text-lg font-bold">{title}</h2>
+          <h2 id="round" className="text-lg font-bold">{title} <span className="num text-sm font-normal text-muted">#{round.id}</span></h2>
           <p className="text-sm text-muted">Start TWAP <span className="num text-ink">{round.startPrice ? usd(round.startPrice) : "set when calls close"}</span></p>
         </div>
         <p className="text-sm text-muted">

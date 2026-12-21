@@ -85,35 +85,56 @@ export function useBoost() {
         epoch: epochs[0],
         epochs,
         wigMint: config.wigMint.toBase58(),
-        /** Lamports per whole $WIG. */
-        wigPrice: n(config.wigPrice) / WIG_PRICE_SCALE,
         wigPriceRaw: big(config.wigPrice),
         wigDecimals: config.wigDecimals,
+        /** Most boost one wallet can receive per epoch. */
+        cap: big(config.maxBoostPerEpoch),
       };
     },
     refetchInterval: 15_000,
   });
 }
 
-/** The connected wallet's $WIG: token account, whole-token balance and value in lamports. */
-export function useWig() {
+/** The connected wallet's $WIG: in the wallet, staked, in cooldown, and what staking is worth as boost capacity. */
+export function useStake() {
   const { publicKey } = useWallet();
-  const { connection } = useProgram();
+  const { connection, program } = useProgram();
   const boost = useBoost().data;
   return useQuery({
-    queryKey: ["wig", publicKey?.toBase58(), boost?.wigMint, boost?.wigPriceRaw.toString()],
+    queryKey: ["stake", publicKey?.toBase58(), boost?.wigMint, boost?.wigPriceRaw.toString()],
     enabled: !!publicKey && !!boost,
     queryFn: async () => {
-      const acc = await findWigAccount(connection, new PublicKey(boost!.wigMint), publicKey!);
-      const amount = acc?.amount ?? 0n;
+      const mint = new PublicKey(boost!.wigMint);
+      const [held, stake, mintInfo, claims] = await Promise.all([
+        findWigAccount(connection, mint, publicKey!),
+        program.account.userStake.fetchNullable(pda.stake(publicKey!)),
+        connection.getAccountInfo(mint),
+        program.account.boostClaim.all([{ memcmp: { offset: 8, bytes: publicKey!.toBase58() } }]),
+      ]);
       const unit = 10n ** BigInt(boost!.wigDecimals);
+      const staked = stake ? big(stake.amount) : 0n;
+      const used = stake ? big(stake.capacityUsed) : 0n;
+      const value = (staked * boost!.wigPriceRaw) / (unit * BigInt(WIG_PRICE_SCALE));
       return {
-        address: acc?.address ?? null,
-        whole: Number(amount) / Number(unit),
-        value: (amount * boost!.wigPriceRaw) / (unit * BigInt(WIG_PRICE_SCALE)),
+        mint,
+        tokenProgram: mintInfo!.owner,
+        unit,
+        /** Whether the on-chain stake account exists. */
+        exists: stake !== null,
+        /** Raw $WIG amounts. */
+        wallet: held?.amount ?? 0n,
+        staked,
+        pending: stake ? big(stake.pending) : 0n,
+        unlockTs: stake ? n(stake.unlockTs) : 0,
+        /** Lamports. */
+        value,
+        used,
+        free: value > used ? value - used : 0n,
+        /** Boost already received, by epoch. */
+        received: new Map(claims.map((c) => [n(c.account.epoch), big(c.account.claimed)])),
       };
     },
-    refetchInterval: 30_000,
+    refetchInterval: 10_000,
   });
 }
 
@@ -201,6 +222,6 @@ export function useSend() {
       }
     },
     onSettled: () =>
-      Promise.all(["rounds", "positions", "boost", "wig", "balance"].map((k) => client.invalidateQueries({ queryKey: [k] }))),
+      Promise.all(["rounds", "positions", "boost", "stake", "balance"].map((k) => client.invalidateQueries({ queryKey: [k] }))),
   });
 }
