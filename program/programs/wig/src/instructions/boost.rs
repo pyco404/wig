@@ -57,9 +57,8 @@ pub fn fund_epoch(ctx: Context<FundEpoch>) -> Result<()> {
     let pot = ctx.accounts.boost_wig.amount.saturating_sub(vault.reserved);
 
     epoch.pot = pot;
-    // Only what winners could claim is set aside. The losers' share rolls over straight away.
-    epoch.reserved =
-        if epoch.total_at_risk == 0 { 0 } else { mul_div(pot, epoch.winner_eligible, epoch.total_at_risk)? };
+    // With nobody to share it, the pot rolls over straight away. Otherwise what's left does once the epoch expires.
+    epoch.reserved = if epoch.total_weight == 0 { 0 } else { pot };
     epoch.funded = true;
     epoch.claim_deadline = add_ts(Clock::get()?.unix_timestamp, BOOST_CLAIM_WINDOW)?;
     vault.reserved = add(vault.reserved, epoch.reserved)?;
@@ -95,7 +94,8 @@ pub struct ClaimBoost<'info> {
     pub system_program: Program<'info, System>,
 }
 
-/// Pays boost in $WIG to the user's wallet.
+/// Pays boost in $WIG to the user's wallet: the pot, shared by min(SOL won, value of $WIG held) times multiplier.
+/// The $WIG that counts is the lower of the 24h minimums at the call and now.
 pub fn claim_boost(ctx: Context<ClaimBoost>) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
     let config = &ctx.accounts.config;
@@ -107,9 +107,13 @@ pub fn claim_boost(ctx: Context<ClaimBoost>) -> Result<()> {
     require!(epoch.funded, WigError::WrongEpochState);
     require!(now <= epoch.claim_deadline && !epoch.expired, WigError::BoostExpired);
 
-    let held = ctx.accounts.holding.value(config)?;
-    let share = mul_div(position.eligible_at_risk.min(held), epoch.pot, epoch.total_at_risk)?;
+    let held = position.wig_held.min(ctx.accounts.holding.amount);
     // Failing keeps the claim alive, so the user can hold $WIG for another 24 hours and retry before the deadline.
+    require!(held > 0 && epoch.total_weight > 0, WigError::NoBoost);
+    let eligible_win = position.win.min(wig_value(held, config.wig_price, config.wig_decimals)?);
+    let pct = position.multiplier_pct.min(multiplier(&config.boost_tiers, held, ctx.accounts.wig_mint.supply));
+    let weight = mul_div(eligible_win, pct as u64, 100)?;
+    let share = mul_div(weight, epoch.pot, epoch.total_weight)?;
     require!(share > 0, WigError::NoBoost);
 
     // init_if_needed is safe here: `claimed` only grows, and the account is never closed.
@@ -117,19 +121,21 @@ pub fn claim_boost(ctx: Context<ClaimBoost>) -> Result<()> {
     let room = config.max_boost_per_epoch.saturating_sub(tally.claimed);
     require!(room > 0, WigError::BoostCapReached);
     let share_value = wig_value(share, config.wig_price, config.wig_decimals)?;
-    // Anything over the cap stays in the vault and rolls over when the epoch expires.
+    let limit = room.min(mul_div(position.win, config.max_boost_ratio_bps as u64, 10_000)?);
     let (amount, value) =
-        if share_value > room { (mul_div(share, room, share_value)?, room) } else { (share, share_value) };
+        if share_value > limit { (mul_div(share, limit, share_value)?, limit) } else { (share, share_value) };
     require!(amount > 0, WigError::NoBoost);
     tally.user = position.user;
     tally.epoch = epoch.id;
     tally.claimed = add(tally.claimed, value)?;
     tally.bump = ctx.bumps.boost_claim;
 
+    // A position claims once, so nobody can claim what's over the limits. It's free for the next pot right away.
+    epoch.reserved = sub(epoch.reserved, share - amount)?;
     epoch.claimed = add(epoch.claimed, amount)?;
     require!(epoch.claimed <= epoch.reserved, WigError::InsufficientVault);
     let vault = &mut ctx.accounts.boost_vault;
-    vault.reserved = sub(vault.reserved, amount)?;
+    vault.reserved = sub(vault.reserved, share)?;
     position.boost_claimed = true;
     position.boost_paid = amount;
 

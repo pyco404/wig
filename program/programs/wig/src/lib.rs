@@ -9,7 +9,7 @@ pub mod oracle;
 pub mod state;
 
 use instructions::*;
-use state::Side;
+use state::{BoostTier, Category, Side};
 
 declare_id!("CiXw9CqqPbbaS5B4ArvhC6yzfHeS4UbsBPvyq1rxPvWN");
 
@@ -29,6 +29,9 @@ pub mod wig {
         max_boost_per_epoch: Option<u64>,
         win_fee_bps: Option<u16>,
         distributor: Option<Pubkey>,
+        max_move_bps: Option<[u16; 10]>,
+        boost_tiers: Option<[BoostTier; 3]>,
+        max_boost_ratio_bps: Option<u16>,
     ) -> Result<()> {
         instructions::update_config(
             ctx,
@@ -39,7 +42,13 @@ pub mod wig {
             max_boost_per_epoch,
             win_fee_bps,
             distributor,
+            max_move_bps,
+            boost_tiers,
+            max_boost_ratio_bps,
         )
+    }
+    pub fn upgrade_config(ctx: Context<UpgradeConfig>) -> Result<()> {
+        instructions::upgrade_config(ctx)
     }
     pub fn init_boost(ctx: Context<InitBoost>) -> Result<()> {
         instructions::init_boost(ctx)
@@ -50,14 +59,11 @@ pub mod wig {
     pub fn close_holding(ctx: Context<CloseHolding>) -> Result<()> {
         instructions::close_holding(ctx)
     }
-    pub fn release_capacity(ctx: Context<ReleaseCapacity>) -> Result<()> {
-        instructions::release_capacity(ctx)
-    }
     pub fn set_wig_price(ctx: Context<SetWigPrice>, price: u64) -> Result<()> {
         instructions::set_wig_price(ctx, price)
     }
-    pub fn create_round(ctx: Context<CreateRound>, mint: Pubkey, duration: i64) -> Result<()> {
-        instructions::create_round(ctx, mint, duration)
+    pub fn create_round(ctx: Context<CreateRound>, mint: Pubkey, duration: i64, category: Category) -> Result<()> {
+        instructions::create_round(ctx, mint, duration, category)
     }
     pub fn place_call(ctx: Context<PlaceCall>, side: Side, stake: u64, risk: u8) -> Result<()> {
         instructions::place_call(ctx, side, stake, risk)

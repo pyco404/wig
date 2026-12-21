@@ -6,7 +6,7 @@ pub enum WigError {
     Unauthorized,
     #[msg("Math overflow")]
     MathOverflow,
-    #[msg("Duration must be 1h, 4h, 24h, 7d or 30d")]
+    #[msg("This kind of token doesn't get rounds of that length")]
     InvalidDuration,
     #[msg("Risk limits must be 5-100 in steps of 5, min <= max")]
     InvalidRiskLimits,
@@ -46,16 +46,16 @@ pub enum WigError {
     NothingToSweep,
     #[msg("Vault balance is too low")]
     InsufficientVault,
-    #[msg("Pass the user's holding account")]
-    MissingHolding,
-    #[msg("Open calls still use this holding")]
-    HoldingInUse,
-    #[msg("Boost capacity was already released")]
-    AlreadyReleased,
-    #[msg("Release the position's boost capacity first")]
-    ReleaseCapacityFirst,
+    #[msg("Pass the $WIG mint along with the holding")]
+    MissingMint,
     #[msg("You've reached the boost limit for this epoch")]
     BoostCapReached,
     #[msg("The win fee can be at most 3%")]
     FeeTooHigh,
+    #[msg("The move that wins the most must be set and above zero")]
+    InvalidCap,
+    #[msg("Boost tiers must rise from above 0%, with multipliers from 1x to 2x")]
+    InvalidTiers,
+    #[msg("The boost limit per win must be above zero")]
+    InvalidBoostRatio,
 }

@@ -1,5 +1,6 @@
 use crate::{constants::*, error::WigError, events::*, math::*, state::*};
 use anchor_lang::{prelude::*, system_program};
+use anchor_spl::token_interface::Mint;
 
 /// Moves lamports out of a program-owned account, never touching its rent.
 pub fn pay_from(vault: &AccountInfo, to: &AccountInfo, amount: u64) -> Result<()> {
@@ -27,8 +28,11 @@ pub struct PlaceCall<'info> {
     )]
     pub position: Account<'info, Position>,
     /// Leave out to call without boost.
-    #[account(mut, seeds = [HOLDING_SEED, user.key().as_ref()], bump = holding.bump)]
+    #[account(seeds = [HOLDING_SEED, user.key().as_ref()], bump = holding.bump)]
     pub holding: Option<Account<'info, Holding>>,
+    /// Needed with a holding, to work out its share of all $WIG.
+    #[account(address = config.wig_mint)]
+    pub wig_mint: Option<InterfaceAccount<'info, Mint>>,
     pub system_program: Program<'info, System>,
 }
 
@@ -44,32 +48,37 @@ pub fn place_call(ctx: Context<PlaceCall>, side: Side, stake: u64, risk: u8) -> 
     );
     let at_risk = mul_div(stake, risk as u64, 100)?;
     require!(at_risk > 0, WigError::StakeTooSmall);
-    let eligible_at_risk = match &mut ctx.accounts.holding {
-        Some(holding) => holding.reserve(config, at_risk)?,
-        None => 0,
+    let wig_held = ctx.accounts.holding.as_ref().map_or(0, |h| h.amount);
+    let multiplier_pct = if wig_held == 0 {
+        100
+    } else {
+        let supply = ctx.accounts.wig_mint.as_ref().ok_or(WigError::MissingMint)?.supply;
+        multiplier(&config.boost_tiers, wig_held, supply)
     };
+    // Rounded up, so that what winners are owed can never add up to more than the total they share.
+    let weight = if wig_held == 0 { 0 } else { mul_div_up(at_risk, multiplier_pct as u64, 100)? };
 
     let round: &mut Round = &mut ctx.accounts.round;
     require!(round.status == RoundStatus::Open && now < round.lock_ts, WigError::CallsClosed);
-    let (side_stake, side_risk, side_eligible, side_count) = match side {
-        Side::Up => (&mut round.up_stake, &mut round.up_at_risk, &mut round.up_eligible, &mut round.up_count),
+    let (side_stake, side_risk, side_weight, side_count) = match side {
+        Side::Up => (&mut round.up_stake, &mut round.up_at_risk, &mut round.up_weight, &mut round.up_count),
         Side::Down => {
-            (&mut round.down_stake, &mut round.down_at_risk, &mut round.down_eligible, &mut round.down_count)
+            (&mut round.down_stake, &mut round.down_at_risk, &mut round.down_weight, &mut round.down_count)
         }
     };
     *side_stake = add(*side_stake, stake)?;
     *side_risk = add(*side_risk, at_risk)?;
-    *side_eligible = add(*side_eligible, eligible_at_risk)?;
+    *side_weight = add(*side_weight, weight)?;
     *side_count = side_count.checked_add(1).ok_or(WigError::MathOverflow)?;
     round.owed = add(round.owed, stake)?;
 
     ctx.accounts.position.set_inner(Position {
         round: round_key,
         user,
-        capacity_released: eligible_at_risk == 0,
+        multiplier_pct,
         stake,
         at_risk,
-        eligible_at_risk,
+        wig_held,
         payout: 0,
         boost_paid: 0,
         boost_epoch: None,
@@ -79,6 +88,7 @@ pub fn place_call(ctx: Context<PlaceCall>, side: Side, stake: u64, risk: u8) -> 
         claimed: false,
         boost_claimed: false,
         bump: ctx.bumps.position,
+        win: 0,
     });
 
     system_program::transfer(
@@ -107,9 +117,6 @@ pub struct Claim<'info> {
     pub position: Account<'info, Position>,
     #[account(mut, seeds = [BOOST_VAULT_SEED], bump = boost_vault.bump)]
     pub boost_vault: Account<'info, BoostVault>,
-    /// Needed only while the position still reserves boost capacity.
-    #[account(mut, seeds = [HOLDING_SEED, user.key().as_ref()], bump = holding.bump)]
-    pub holding: Option<Account<'info, Holding>>,
 }
 
 pub fn claim(ctx: Context<Claim>) -> Result<()> {
@@ -119,35 +126,39 @@ pub fn claim(ctx: Context<Claim>) -> Result<()> {
     require!(!position.claimed, WigError::AlreadyClaimed);
 
     let vault = ctx.accounts.vault.to_account_info();
-    // The win fee, plus rounding dust.
+    // The win fee, plus rounding dust: each claim sends on what it left over from its exact share of the pot.
     let mut to_boost = 0;
     let mut fee = 0;
     let payout = match round.winning_side() {
         None => position.stake,
         Some(winner) if winner == position.side => {
-            let pool = round.at_risk(winner.other());
-            let winnings = mul_div(position.at_risk, pool, round.at_risk(winner))?;
-            round.winnings_paid = add(round.winnings_paid, winnings)?;
-            round.winners_claimed = round.winners_claimed.checked_add(1).ok_or(WigError::MathOverflow)?;
+            let pot = pot(round.at_risk(winner.other()), round.move_factor()?)?;
+            let side = round.at_risk(winner);
+            let winnings = mul_div(position.at_risk, pot, side)?;
+            let settled = add(round.winners_settled, position.at_risk)?;
+            let share = sub(mul_div(settled, pot, side)?, mul_div(round.winners_settled, pot, side)?)?;
+            round.winners_settled = settled;
             position.boost_epoch = round.boost_epoch;
+            position.win = winnings;
             // Only winnings are charged, never the stake.
             fee = win_fee(winnings, round.win_fee_bps)?;
-            to_boost = fee;
-            // Rounding dust is only known once every winner has been paid.
-            if round.winners_claimed == round.count(winner) {
-                to_boost = add(to_boost, sub(pool, round.winnings_paid)?)?;
-            }
+            to_boost = add(fee, sub(share, winnings)?)?;
             add(position.stake, sub(winnings, fee)?)?
         }
-        Some(_) => sub(position.stake, position.at_risk)?,
+        Some(_) => {
+            let factor = round.move_factor()?;
+            let loss = loss(position.at_risk, factor)?;
+            let settled = add(round.losers_settled, position.at_risk)?;
+            let share = sub(pot(settled, factor)?, pot(round.losers_settled, factor)?)?;
+            round.losers_settled = settled;
+            to_boost = sub(loss, share)?;
+            sub(position.stake, loss)?
+        }
     };
 
-    if !position.capacity_released {
-        ctx.accounts.holding.as_mut().ok_or(WigError::MissingHolding)?.release(position)?;
-    }
     position.claimed = true;
     position.payout = payout;
-    // A loser's at-risk stays in `owed`: it is paid out as winnings, fees and dust.
+    // What a loser pays stays in `owed`: it is paid out as winnings, fees and dust.
     round.owed = sub(round.owed, add(payout, to_boost)?)?;
     pay_from(&vault, &ctx.accounts.user.to_account_info(), payout)?;
     if to_boost > 0 {
@@ -172,6 +183,5 @@ pub struct ClosePosition<'info> {
 pub fn close_position(ctx: Context<ClosePosition>) -> Result<()> {
     let round_closed = ctx.accounts.round.owner != &crate::ID;
     require!(ctx.accounts.position.claimed || round_closed, WigError::ClaimPayoutFirst);
-    require!(ctx.accounts.position.capacity_released, WigError::ReleaseCapacityFirst);
     Ok(())
 }

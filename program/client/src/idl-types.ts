@@ -143,34 +143,6 @@ export type Wig = {
               }
             ]
           }
-        },
-        {
-          "name": "holding",
-          "docs": [
-            "Needed only while the position still reserves boost capacity."
-          ],
-          "writable": true,
-          "optional": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  104,
-                  111,
-                  108,
-                  100,
-                  105,
-                  110,
-                  103
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "user"
-              }
-            ]
-          }
         }
       ],
       "args": []
@@ -794,6 +766,14 @@ export type Wig = {
         {
           "name": "duration",
           "type": "i64"
+        },
+        {
+          "name": "category",
+          "type": {
+            "defined": {
+              "name": "category"
+            }
+          }
         }
       ]
     },
@@ -1351,7 +1331,6 @@ export type Wig = {
           "docs": [
             "Leave out to call without boost."
           ],
-          "writable": true,
           "optional": true,
           "pda": {
             "seeds": [
@@ -1373,6 +1352,13 @@ export type Wig = {
               }
             ]
           }
+        },
+        {
+          "name": "wigMint",
+          "docs": [
+            "Needed with a holding, to work out its share of all $WIG."
+          ],
+          "optional": true
         },
         {
           "name": "systemProgram",
@@ -1397,58 +1383,6 @@ export type Wig = {
           "type": "u8"
         }
       ]
-    },
-    {
-      "name": "releaseCapacity",
-      "discriminator": [
-        26,
-        222,
-        230,
-        255,
-        18,
-        21,
-        204,
-        130
-      ],
-      "accounts": [
-        {
-          "name": "signer",
-          "signer": true
-        },
-        {
-          "name": "position",
-          "writable": true
-        },
-        {
-          "name": "round"
-        },
-        {
-          "name": "holding",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  104,
-                  111,
-                  108,
-                  100,
-                  105,
-                  110,
-                  103
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "position.user",
-                "account": "position"
-              }
-            ]
-          }
-        }
-      ],
-      "args": []
     },
     {
       "name": "setHolding",
@@ -1822,8 +1756,84 @@ export type Wig = {
           "type": {
             "option": "pubkey"
           }
+        },
+        {
+          "name": "maxMoveBps",
+          "type": {
+            "option": {
+              "array": [
+                "u16",
+                10
+              ]
+            }
+          }
+        },
+        {
+          "name": "boostTiers",
+          "type": {
+            "option": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "boostTier"
+                  }
+                },
+                3
+              ]
+            }
+          }
+        },
+        {
+          "name": "maxBoostRatioBps",
+          "type": {
+            "option": "u16"
+          }
         }
       ]
+    },
+    {
+      "name": "upgradeConfig",
+      "discriminator": [
+        129,
+        185,
+        25,
+        221,
+        96,
+        63,
+        251,
+        97
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
     }
   ],
   "accounts": [
@@ -2052,7 +2062,7 @@ export type Wig = {
     {
       "code": 6002,
       "name": "invalidDuration",
-      "msg": "Duration must be 1h, 4h, 24h, 7d or 30d"
+      "msg": "This kind of token doesn't get rounds of that length"
     },
     {
       "code": 6003,
@@ -2151,33 +2161,33 @@ export type Wig = {
     },
     {
       "code": 6022,
-      "name": "missingHolding",
-      "msg": "Pass the user's holding account"
+      "name": "missingMint",
+      "msg": "Pass the $WIG mint along with the holding"
     },
     {
       "code": 6023,
-      "name": "holdingInUse",
-      "msg": "Open calls still use this holding"
-    },
-    {
-      "code": 6024,
-      "name": "alreadyReleased",
-      "msg": "Boost capacity was already released"
-    },
-    {
-      "code": 6025,
-      "name": "releaseCapacityFirst",
-      "msg": "Release the position's boost capacity first"
-    },
-    {
-      "code": 6026,
       "name": "boostCapReached",
       "msg": "You've reached the boost limit for this epoch"
     },
     {
-      "code": 6027,
+      "code": 6024,
       "name": "feeTooHigh",
       "msg": "The win fee can be at most 3%"
+    },
+    {
+      "code": 6025,
+      "name": "invalidCap",
+      "msg": "The move that wins the most must be set and above zero"
+    },
+    {
+      "code": 6026,
+      "name": "invalidTiers",
+      "msg": "Boost tiers must rise from above 0%, with multipliers from 1x to 2x"
+    },
+    {
+      "code": 6027,
+      "name": "invalidBoostRatio",
+      "msg": "The boost limit per win must be above zero"
     }
   ],
   "types": [
@@ -2249,30 +2259,30 @@ export type Wig = {
             "type": "i64"
           },
           {
-            "name": "totalAtRisk",
+            "name": "totalWin",
             "docs": [
-              "At-risk of every position, winners and losers, in rounds settled this epoch."
+              "What every winner in rounds settled this epoch won, before the win fee. Lamports."
             ],
             "type": "u64"
           },
           {
-            "name": "winnerEligible",
+            "name": "totalWeight",
             "docs": [
-              "Upper bound on the eligible at-risk of winners."
+              "The same for winners who hold $WIG, times their boost multipliers. The pot is shared by this."
             ],
             "type": "u64"
           },
           {
             "name": "pot",
             "docs": [
-              "Raw $WIG, like `reserved` and `claimed`. The at-risk totals above are lamports."
+              "Raw $WIG, like `reserved` and `claimed`."
             ],
             "type": "u64"
           },
           {
             "name": "reserved",
             "docs": [
-              "The part of `pot` winners could claim. The rest never leaves the free balance."
+              "The part of `pot` set aside for winners: all of it, or nothing if no winner holds $WIG."
             ],
             "type": "u64"
           },
@@ -2298,6 +2308,25 @@ export type Wig = {
           },
           {
             "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "boostTier",
+      "docs": [
+        "Wallets holding at least `min_bps` of all $WIG have their boost weight multiplied by `multiplier_pct` / 100."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "minBps",
+            "type": "u16"
+          },
+          {
+            "name": "multiplierPct",
             "type": "u8"
           }
         ]
@@ -2358,6 +2387,26 @@ export type Wig = {
           {
             "name": "atRisk",
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "category",
+      "docs": [
+        "Decides which expiries a token gets and how far its price has to go for the most. The keeper vouches for it."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "new"
+          },
+          {
+            "name": "established"
+          },
+          {
+            "name": "majors"
           }
         ]
       }
@@ -2460,11 +2509,47 @@ export type Wig = {
             "type": "pubkey"
           },
           {
+            "name": "maxMoveBps",
+            "docs": [
+              "The Up move that wins the most, for each kind of token and expiry, in basis points and in the order of `CAPS`.",
+              "Each round keeps the value it opened with."
+            ],
+            "type": {
+              "array": [
+                "u16",
+                10
+              ]
+            }
+          },
+          {
+            "name": "boostTiers",
+            "docs": [
+              "Lowest first. A wallet's multiplier is that of the highest tier it reaches."
+            ],
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "boostTier"
+                  }
+                },
+                3
+              ]
+            }
+          },
+          {
+            "name": "maxBoostRatioBps",
+            "docs": [
+              "Most boost one position can receive: its value when claimed, in basis points of the SOL the position won."
+            ],
+            "type": "u16"
+          },
+          {
             "name": "reserved",
             "type": {
               "array": [
                 "u8",
-                22
+                30
               ]
             }
           }
@@ -2510,11 +2595,13 @@ export type Wig = {
             "type": "u64"
           },
           {
-            "name": "capacityUsed",
-            "docs": [
-              "Lamports of eligible at-risk reserved by open positions."
-            ],
-            "type": "u64"
+            "name": "reserved",
+            "type": {
+              "array": [
+                "u8",
+                8
+              ]
+            }
           },
           {
             "name": "bump",
@@ -2570,11 +2657,11 @@ export type Wig = {
             "type": "pubkey"
           },
           {
-            "name": "capacityReleased",
+            "name": "multiplierPct",
             "docs": [
-              "True once this position no longer reserves boost capacity. At a fixed offset for filtering."
+              "Boost multiplier in percent when the call was placed. A later rise doesn't count."
             ],
-            "type": "bool"
+            "type": "u8"
           },
           {
             "name": "stake",
@@ -2585,9 +2672,9 @@ export type Wig = {
             "type": "u64"
           },
           {
-            "name": "eligibleAtRisk",
+            "name": "wigHeld",
             "docs": [
-              "min(at_risk, unused $WIG holding value) when the call was placed."
+              "Raw $WIG the wallet had held for 24 hours when the call was placed. Zero means no boost."
             ],
             "type": "u64"
           },
@@ -2638,6 +2725,13 @@ export type Wig = {
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "win",
+            "docs": [
+              "Lamports won, before the win fee. Set at claim. Last, so calls from before it existed read as zero."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -2732,11 +2826,14 @@ export type Wig = {
             "type": "u64"
           },
           {
-            "name": "upEligible",
+            "name": "upWeight",
+            "docs": [
+              "At-risk times boost multiplier, summed over the callers who hold $WIG."
+            ],
             "type": "u64"
           },
           {
-            "name": "downEligible",
+            "name": "downWeight",
             "type": "u64"
           },
           {
@@ -2755,13 +2852,26 @@ export type Wig = {
             "type": "u64"
           },
           {
-            "name": "winnersClaimed",
-            "type": "u32"
+            "name": "maxMoveBps",
+            "docs": [
+              "From `Config::max_move_bps` when the round opened, so the terms can't change after people have called.",
+              "Zero for rounds from before winnings depended on the move. Those are refunded."
+            ],
+            "type": "u16"
           },
           {
-            "name": "winningsPaid",
+            "name": "reserved",
+            "type": {
+              "array": [
+                "u8",
+                2
+              ]
+            }
+          },
+          {
+            "name": "losersSettled",
             "docs": [
-              "Sum of winnings so far, before the win fee. Used to work out rounding dust."
+              "At-risk of the losers who have claimed. With `winners_settled`, tells how much of the pot is accounted for."
             ],
             "type": "u64"
           },
@@ -2785,10 +2895,16 @@ export type Wig = {
           {
             "name": "winFeeBps",
             "docs": [
-              "`Config::win_fee_bps` when the round opened, so the terms can't change after people have called.",
-              "Last, so rounds from before the fee existed read as zero."
+              "`Config::win_fee_bps` when the round opened."
             ],
             "type": "u16"
+          },
+          {
+            "name": "winnersSettled",
+            "docs": [
+              "At-risk of the winners who have claimed. Last, so unsettled rounds from before it existed read as zero."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -2959,6 +3075,14 @@ export type Wig = {
       "name": "marketSeed",
       "type": "bytes",
       "value": "[109, 97, 114, 107, 101, 116]"
+    },
+    {
+      "name": "maxMultiplierPct",
+      "docs": [
+        "No tier can go above 2x."
+      ],
+      "type": "u8",
+      "value": "200"
     },
     {
       "name": "maxWinFeeBps",

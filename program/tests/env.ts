@@ -5,7 +5,7 @@ import { Keypair, PublicKey, Transaction, type Connection, type TransactionInstr
 import { address, getTransactionDecoder, lamports as toLamports } from "@solana/kit";
 import { FailedTransactionMetadata, LiteSVM } from "litesvm";
 import { expect } from "vitest";
-import { getProgram, instructions, LAMPORTS, pda, PROGRAM_ID, wigAta, type SideName, type Wig } from "@wig/client";
+import { getProgram, instructions, LAMPORTS, pda, PROGRAM_ID, wigAta, type Category, type SideName, type Wig } from "@wig/client";
 
 const addr = (k: PublicKey) => address(k.toBase58());
 const LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
@@ -13,6 +13,9 @@ export const sol = (n: number) => BigInt(Math.round(n * LAMPORTS));
 export const wig = (whole: number) => BigInt(Math.round(whole * 1e6));
 export const HOUR = 3600;
 export const DAY = 86400;
+
+/** A kind of token that gets this expiry. */
+const kindFor = (duration: number): Category => (duration > DAY ? "majors" : duration > 4 * HOUR ? "established" : "new");
 
 /** A fresh chain with the program deployed and configured, and a clock the test controls. */
 export class Env {
@@ -61,6 +64,13 @@ export class Env {
     return data;
   }
 
+  /** A mint that isn't $WIG. */
+  fakeMint() {
+    const key = Keypair.generate().publicKey;
+    this.setAccount(key, TOKEN_PROGRAM_ID, this.encodeMint());
+    return key;
+  }
+
   private rent = (space: number) => this.svm.minimumBalanceForRentExemption(BigInt(space));
 
   /** Writes an account directly, holding exactly its rent. */
@@ -102,7 +112,6 @@ export class Env {
   }
   wig = (u: Keypair) => wigAta(this.wigMint, u.publicKey, TOKEN_PROGRAM_ID);
   holding = (u: Keypair) => this.decode<anchor.IdlAccounts<Wig>["holding"]>("holding", pda.holding(u.publicKey));
-  capacity = (u: Keypair) => BigInt(this.holding(u).capacityUsed.toString());
   wigBalance = (k: PublicKey) => AccountLayout.decode(this.read(k)!.data).amount;
 
   now = () => Number(this.svm.getClock().unixTimestamp);
@@ -155,13 +164,29 @@ export class Env {
     return a.lamports - this.rent(a.data.length);
   }
 
+  /** Cuts the config down to what an earlier version of the program stored: 22 spare bytes at the end, and nothing after. */
+  ageConfig() {
+    const a = this.read(pda.config())!;
+    const data = new Uint8Array(a.data.slice(0, a.data.length - 39));
+    data.fill(0, data.length - 22);
+    this.setAccount(pda.config(), PROGRAM_ID, data);
+  }
+
+  /** Cuts a round down to what an earlier version of the program stored: no caps, and 8 bytes shorter. */
+  age(round: PublicKey) {
+    const a = this.read(round)!;
+    const data = new Uint8Array(a.data.slice(0, a.data.length - 8));
+    data.fill(0, 201, 213);
+    this.svm.setAccount({ ...a, address: addr(round), data, space: BigInt(data.length) });
+  }
+
   // ---- round shortcuts ----
-  async createRound(duration = HOUR, id = 0, mint = this.mint) {
-    await this.send(this.keeper, this.ix.createRound(this.keeper.publicKey, mint, duration, id));
+  async createRound(duration = HOUR, id = 0, mint = this.mint, category = kindFor(duration)) {
+    await this.send(this.keeper, this.ix.createRound(this.keeper.publicKey, mint, category, duration, id));
     return pda.round(mint, duration, id);
   }
   call(user: Keypair, round: PublicKey, side: SideName, stake: bigint, risk: number) {
-    return this.send(user, this.ix.placeCall(user.publicKey, round, side, stake, risk, this.exists(pda.holding(user.publicKey))));
+    return this.send(user, this.ix.placeCall(user.publicKey, round, side, stake, risk, this.exists(pda.holding(user.publicKey)) ? this.wigMint : null));
   }
   ref(key: PublicKey) {
     const r = this.round(key);
@@ -182,7 +207,7 @@ export class Env {
   /** Claims and returns what the wallet received, before the network fee. */
   async claim(user: Keypair, round: PublicKey): Promise<bigint> {
     const before = this.balance(user.publicKey);
-    await this.send(user, this.ix.claim(user.publicKey, round, this.exists(pda.holding(user.publicKey))));
+    await this.send(user, this.ix.claim(user.publicKey, round));
     return this.balance(user.publicKey) - before + FEE;
   }
   async claimBoost(user: Keypair, round: PublicKey, epoch: number): Promise<bigint> {

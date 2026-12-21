@@ -1,3 +1,4 @@
+use crate::math::move_factor;
 use anchor_lang::prelude::*;
 
 #[account]
@@ -20,7 +21,29 @@ pub struct Config {
     pub win_fee_bps: u16,
     /// Swaps the boost vault's SOL to $WIG each epoch. May sweep that SOL, and nothing else.
     pub distributor: Pubkey,
-    pub reserved: [u8; 22],
+    /// The Up move that wins the most, for each kind of token and expiry, in basis points and in the order of `CAPS`.
+    /// Each round keeps the value it opened with.
+    pub max_move_bps: [u16; 10],
+    /// Lowest first. A wallet's multiplier is that of the highest tier it reaches.
+    pub boost_tiers: [BoostTier; 3],
+    /// Most boost one position can receive: its value when claimed, in basis points of the SOL the position won.
+    pub max_boost_ratio_bps: u16,
+    pub reserved: [u8; 30],
+}
+
+/// Wallets holding at least `min_bps` of all $WIG have their boost weight multiplied by `multiplier_pct` / 100.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug, InitSpace)]
+pub struct BoostTier {
+    pub min_bps: u16,
+    pub multiplier_pct: u8,
+}
+
+/// Decides which expiries a token gets and how far its price has to go for the most. The keeper vouches for it.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug, InitSpace)]
+pub enum Category {
+    New,
+    Established,
+    Majors,
 }
 
 /// Where round prices come from. Add a variant per oracle and handle it in `oracle.rs`.
@@ -78,22 +101,27 @@ pub struct Round {
     pub down_stake: u64,
     pub up_at_risk: u64,
     pub down_at_risk: u64,
-    pub up_eligible: u64,
-    pub down_eligible: u64,
+    /// At-risk times boost multiplier, summed over the callers who hold $WIG.
+    pub up_weight: u64,
+    pub down_weight: u64,
     pub up_count: u32,
     pub down_count: u32,
     /// Lamports of user funds still in the vault.
     pub owed: u64,
-    pub winners_claimed: u32,
-    /// Sum of winnings so far, before the win fee. Used to work out rounding dust.
-    pub winnings_paid: u64,
+    /// From `Config::max_move_bps` when the round opened, so the terms can't change after people have called.
+    /// Zero for rounds from before winnings depended on the move. Those are refunded.
+    pub max_move_bps: u16,
+    pub reserved: [u8; 2],
+    /// At-risk of the losers who have claimed. With `winners_settled`, tells how much of the pot is accounted for.
+    pub losers_settled: u64,
     /// Boost epoch this round counted toward, once settled.
     pub boost_epoch: Option<u64>,
     pub bump: u8,
     pub vault_bump: u8,
-    /// `Config::win_fee_bps` when the round opened, so the terms can't change after people have called.
-    /// Last, so rounds from before the fee existed read as zero.
+    /// `Config::win_fee_bps` when the round opened.
     pub win_fee_bps: u16,
+    /// At-risk of the winners who have claimed. Last, so unsettled rounds from before it existed read as zero.
+    pub winners_settled: u64,
 }
 
 impl Round {
@@ -116,18 +144,16 @@ impl Round {
         }
     }
 
-    pub fn eligible(&self, side: Side) -> u64 {
+    pub fn weight(&self, side: Side) -> u64 {
         match side {
-            Side::Up => self.up_eligible,
-            Side::Down => self.down_eligible,
+            Side::Up => self.up_weight,
+            Side::Down => self.down_weight,
         }
     }
 
-    pub fn count(&self, side: Side) -> u32 {
-        match side {
-            Side::Up => self.up_count,
-            Side::Down => self.down_count,
-        }
+    /// How much of the at-risk changes hands. Only meaningful once settled.
+    pub fn move_factor(&self) -> Result<u64> {
+        move_factor(self.start_price, self.end_price, self.max_move_bps)
     }
 }
 
@@ -150,12 +176,12 @@ pub struct RoundVault {}
 pub struct Position {
     pub round: Pubkey,
     pub user: Pubkey,
-    /// True once this position no longer reserves boost capacity. At a fixed offset for filtering.
-    pub capacity_released: bool,
+    /// Boost multiplier in percent when the call was placed. A later rise doesn't count.
+    pub multiplier_pct: u8,
     pub stake: u64,
     pub at_risk: u64,
-    /// min(at_risk, unused $WIG holding value) when the call was placed.
-    pub eligible_at_risk: u64,
+    /// Raw $WIG the wallet had held for 24 hours when the call was placed. Zero means no boost.
+    pub wig_held: u64,
     pub payout: u64,
     /// Raw $WIG.
     pub boost_paid: u64,
@@ -167,6 +193,8 @@ pub struct Position {
     pub claimed: bool,
     pub boost_claimed: bool,
     pub bump: u8,
+    /// Lamports won, before the win fee. Set at claim. Last, so calls from before it existed read as zero.
+    pub win: u64,
 }
 
 /// What one wallet's $WIG counts for. The $WIG itself never leaves the wallet.
@@ -176,8 +204,7 @@ pub struct Holding {
     pub user: Pubkey,
     /// Lowest raw $WIG balance over the last 24 hours, posted by the keeper.
     pub amount: u64,
-    /// Lamports of eligible at-risk reserved by open positions.
-    pub capacity_used: u64,
+    pub reserved: [u8; 8],
     pub bump: u8,
 }
 
@@ -209,13 +236,13 @@ pub struct BoostEpoch {
     pub id: u64,
     pub start_ts: i64,
     pub end_ts: i64,
-    /// At-risk of every position, winners and losers, in rounds settled this epoch.
-    pub total_at_risk: u64,
-    /// Upper bound on the eligible at-risk of winners.
-    pub winner_eligible: u64,
-    /// Raw $WIG, like `reserved` and `claimed`. The at-risk totals above are lamports.
+    /// What every winner in rounds settled this epoch won, before the win fee. Lamports.
+    pub total_win: u64,
+    /// The same for winners who hold $WIG, times their boost multipliers. The pot is shared by this.
+    pub total_weight: u64,
+    /// Raw $WIG, like `reserved` and `claimed`.
     pub pot: u64,
-    /// The part of `pot` winners could claim. The rest never leaves the free balance.
+    /// The part of `pot` set aside for winners: all of it, or nothing if no winner holds $WIG.
     pub reserved: u64,
     pub claimed: u64,
     pub claim_deadline: i64,

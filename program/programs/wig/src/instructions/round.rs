@@ -30,8 +30,11 @@ pub struct CreateRound<'info> {
     pub system_program: Program<'info, System>,
 }
 
-pub fn create_round(ctx: Context<CreateRound>, mint: Pubkey, duration: i64) -> Result<()> {
-    require!(is_allowed_duration(duration), WigError::InvalidDuration);
+pub fn create_round(ctx: Context<CreateRound>, mint: Pubkey, duration: i64, category: Category) -> Result<()> {
+    let slot = cap_slot(category, duration).ok_or(WigError::InvalidDuration)?;
+    let max_move_bps = ctx.accounts.config.max_move_bps[slot];
+    // Zero until the admin sets the caps, after an upgrade from a version without them.
+    require!(max_move_bps > 0, WigError::InvalidCap);
     let now = Clock::get()?.unix_timestamp;
     let round_key = ctx.accounts.round.key();
 
@@ -61,18 +64,20 @@ pub fn create_round(ctx: Context<CreateRound>, mint: Pubkey, duration: i64) -> R
         down_stake: 0,
         up_at_risk: 0,
         down_at_risk: 0,
-        up_eligible: 0,
-        down_eligible: 0,
+        up_weight: 0,
+        down_weight: 0,
         up_count: 0,
         down_count: 0,
         owed: 0,
-        winners_claimed: 0,
-        winnings_paid: 0,
+        max_move_bps,
+        reserved: [0; 2],
+        losers_settled: 0,
         boost_epoch: None,
         status: RoundStatus::Open,
         bump: ctx.bumps.round,
         vault_bump: ctx.bumps.vault,
         win_fee_bps: ctx.accounts.config.win_fee_bps,
+        winners_settled: 0,
     });
     emit!(RoundCreated { round: round_key, mint, duration, id });
     Ok(())
@@ -99,6 +104,7 @@ pub fn lock_round(ctx: Context<LockRound>, start_price: u64) -> Result<()> {
     require!(now >= round.lock_ts, WigError::TooEarly);
     require!(now < round.end_ts, WigError::TooLate);
     require!(round.up_at_risk > 0 && round.down_at_risk > 0, WigError::OneSided);
+    require!(round.max_move_bps > 0, WigError::InvalidCap);
 
     round.start_price = price;
     round.status = RoundStatus::Locked;
@@ -140,8 +146,11 @@ pub fn settle_round(ctx: Context<SettleRound>, end_price: u64) -> Result<()> {
 
     if let Some(winner) = round.winning_side() {
         let epoch = &mut ctx.accounts.epoch;
-        epoch.total_at_risk = add(epoch.total_at_risk, add(round.up_at_risk, round.down_at_risk)?)?;
-        epoch.winner_eligible = add(epoch.winner_eligible, round.eligible(winner))?;
+        // All winners win the same per lamport at risk, so the side's totals stand for every one of them.
+        let won = pot(round.at_risk(winner.other()), round.move_factor()?)?;
+        epoch.total_win = add(epoch.total_win, won)?;
+        epoch.total_weight =
+            add(epoch.total_weight, mul_div(won, round.weight(winner), round.at_risk(winner))?)?;
         round.boost_epoch = Some(epoch.id);
     }
     emit!(RoundFinal { round: round.key(), status: round.status, end_price: price });
@@ -163,12 +172,14 @@ pub struct CancelRound<'info> {
 pub fn cancel_round(ctx: Context<CancelRound>) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
     let round = &mut ctx.accounts.round;
+    // Opened before winnings depended on the move, so it can't be settled. Everyone is refunded, at any time.
+    let outdated = round.max_move_bps == 0;
     let allowed = match round.status {
         RoundStatus::Open => {
             let one_sided = round.up_at_risk == 0 || round.down_at_risk == 0;
-            now >= round.lock_ts && (one_sided || now >= add_ts(round.lock_ts, refund_delay(round.duration))?)
+            outdated || now >= round.lock_ts && (one_sided || now >= add_ts(round.lock_ts, refund_delay(round.duration))?)
         }
-        RoundStatus::Locked => now >= add_ts(round.end_ts, refund_delay(round.duration))?,
+        RoundStatus::Locked => outdated || now >= add_ts(round.end_ts, refund_delay(round.duration))?,
         _ => false,
     };
     require!(allowed, WigError::NotCancellable);
