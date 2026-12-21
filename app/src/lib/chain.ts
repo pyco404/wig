@@ -3,7 +3,7 @@ import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  findWigAccount, getProgram, idl, instructions, pda, positionFilters, PRICE_SCALE, variant, WIG_PRICE_SCALE,
+  findWigAccount, getProgram, idl, instructions, pda, positionFilters, PRICE_SCALE, tokenAmount, variant, wigValue,
   type EpochAccount, type PositionAccount, type RoundAccount, type SideName, type StatusName,
 } from "@wig/client";
 import { useEffect, useMemo, useState } from "react";
@@ -70,24 +70,24 @@ export function useBoost() {
   return useQuery({
     queryKey: ["boost"],
     queryFn: async () => {
-      const [config, vaultInfo] = await Promise.all([
-        program.account.config.fetch(pda.config()), connection.getAccountInfo(pda.boostVault()),
+      const [config, vault, wigInfo] = await Promise.all([
+        program.account.config.fetch(pda.config()), program.account.boostVault.fetch(pda.boostVault()),
+        connection.getAccountInfo(pda.boostWig()),
       ]);
-      const vault = program.coder.accounts.decode("boostVault", vaultInfo!.data);
       const current = n(vault.currentEpoch);
-      const rent = await connection.getMinimumBalanceForRentExemption(vaultInfo!.data.length);
       const ids = Array.from({ length: 10 }, (_, i) => current - i).filter((id) => id >= 0);
       const epochs = (await program.account.boostEpoch.fetchMultiple(ids.map((id) => pda.epoch(id)))).flatMap((e) =>
         e ? [toEpoch(e)] : []);
-      const free = BigInt(vaultInfo!.lamports) - BigInt(rent) - big(vault.reserved);
+      const free = (wigInfo ? tokenAmount(wigInfo.data) : 0n) - big(vault.reserved);
       return {
+        /** Raw $WIG not yet promised to an epoch. */
         pot: free > 0n ? free : 0n,
         epoch: epochs[0],
         epochs,
         wigMint: config.wigMint.toBase58(),
         wigPriceRaw: big(config.wigPrice),
         wigDecimals: config.wigDecimals,
-        /** Most boost one wallet can receive per epoch. */
+        /** Most boost one wallet can receive per epoch, by value in lamports. */
         cap: big(config.maxBoostPerEpoch),
       };
     },
@@ -114,7 +114,7 @@ export function useStake() {
       const unit = 10n ** BigInt(boost!.wigDecimals);
       const staked = stake ? big(stake.amount) : 0n;
       const used = stake ? big(stake.capacityUsed) : 0n;
-      const value = (staked * boost!.wigPriceRaw) / (unit * BigInt(WIG_PRICE_SCALE));
+      const value = wigValue(staked, boost!.wigPriceRaw, boost!.wigDecimals);
       return {
         mint,
         tokenProgram: mintInfo!.owner,
@@ -130,7 +130,7 @@ export function useStake() {
         value,
         used,
         free: value > used ? value - used : 0n,
-        /** Boost already received, by epoch. */
+        /** Lamport value of boost already received, by epoch. */
         received: new Map(claims.map((c) => [n(c.account.epoch), big(c.account.claimed)])),
       };
     },

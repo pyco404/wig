@@ -102,10 +102,12 @@ try {
   // 1 SOL at the default 25% risk against 1 SOL at risk: 1 back, 1 won.
   await page.getByRole("button", { name: "Claim 2 SOL" }).click({ timeout: 45_000 });
   // The epoch closes within 45 seconds and the keeper funds it on its next pass.
-  await page.getByRole("button", { name: /^Claim .* boost$/ }).click({ timeout: 100_000 });
-  await page.getByText(/^\+.* boost$/).waitFor({ timeout: 20_000 });
+  await page.getByRole("button", { name: /^Claim\s.*\$WIG \(~/ }).click({ timeout: 100_000 });
+  await page.getByRole("listitem").filter({ hasText: "Won" }).getByText("Claimed", { exact: true }).waitFor({ timeout: 20_000 });
+  await page.screenshot({ path: `${out}/boosted.png`, fullPage: true });
   const paid = (await mine()).find((p) => p.round.equals(short.round))!.boostPaid;
-  assert(Number(paid) > 0 && Number(paid) <= 5e9, `boost paid ${paid}`);
+  const after = await program.account.userStake.fetch(pda.stake(address));
+  assert(paid.gtn(0) && after.amount.sub(stake.amount).eq(paid), `boost ${paid} should be auto-staked`);
   await page.screenshot({ path: `${out}/claimed.png`, fullPage: true });
 
   await page.setViewportSize({ width: 390, height: 844 });

@@ -1,6 +1,8 @@
 "use client";
 import { useState, type ReactNode } from "react";
-import type { SideName } from "@wig/client";
+import { wigValue, type SideName } from "@wig/client";
+import { useBoost } from "@/lib/chain";
+import { sol, units } from "@/lib/format";
 import type { Token } from "@/lib/types";
 
 export function Avatar({ token, size = 36 }: { token?: Token; size?: number }) {
@@ -22,6 +24,18 @@ export const SideTag = ({ side }: { side: SideName }) => (
     {side === "up" ? "↑ Up" : "↓ Down"}
   </span>
 );
+
+/** Raw $WIG as "X $WIG (~Y SOL)", at the current on-chain price. */
+export function Wig({ raw, plus = false, compact = false }: { raw: bigint; plus?: boolean; compact?: boolean }) {
+  const boost = useBoost().data;
+  if (!boost) return <>–</>;
+  return (
+    <span className="whitespace-nowrap">
+      {plus && "+"}{units(raw, boost.wigDecimals, compact)} $WIG{" "}
+      <span className="opacity-75">(~{sol(wigValue(raw, boost.wigPriceRaw, boost.wigDecimals))} SOL)</span>
+    </span>
+  );
+}
 
 /** Status or error line under a form. */
 export const Notice = ({ children, error }: { children: ReactNode; error?: boolean }) => (

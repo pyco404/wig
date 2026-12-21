@@ -1,4 +1,4 @@
-import type { SideName } from "@wig/client";
+import { wigValue, type SideName } from "@wig/client";
 import type { Position, Round } from "./types";
 
 export const winner = (r: Round): SideName | null =>
@@ -16,4 +16,14 @@ export function profit(p: Position, r: Round | undefined): bigint | null {
   const won = winner(r);
   if (!won) return 0n;
   return p.side === won ? (p.atRisk * r.atRisk[other(won)]) / r.atRisk[won] : -p.atRisk;
+}
+
+/** Raw $WIG a claim would pay: the share of the pot, limited by the cap's remaining value. Mirrors claim_boost. */
+export function boostPayout(b: {
+  eligible: bigint; total: bigint; pot: bigint; room: bigint; wigPrice: bigint; decimals: number;
+}): bigint {
+  if (b.total <= 0n || b.room <= 0n) return 0n;
+  const share = (b.eligible * b.pot) / b.total;
+  const value = wigValue(share, b.wigPrice, b.decimals);
+  return value > b.room ? (share * b.room) / value : share;
 }

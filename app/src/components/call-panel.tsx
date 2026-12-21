@@ -5,10 +5,10 @@ import { atRiskOf, estimateWin, type SideName } from "@wig/client";
 import { useState } from "react";
 import { useBalance, useBoost, useNow, usePositions, useProgram, useSend, useStake } from "@/lib/chain";
 import { parseSol, sol } from "@/lib/format";
-import { other } from "@/lib/game";
+import { boostPayout, other } from "@/lib/game";
 import type { Round } from "@/lib/types";
 import { ConnectButton } from "./header";
-import { Notice, SideTag } from "./ui";
+import { Notice, SideTag, Wig } from "./ui";
 
 const min = (a: bigint, b: bigint) => (a < b ? a : b);
 
@@ -16,8 +16,10 @@ export function CallPanel({ round, symbol }: { round: Round | null; symbol: stri
   const { publicKey } = useWallet();
   const { ix } = useProgram();
   const now = useNow();
-  const boost = useBoost().data;
-  const stakeInfo = useStake().data;
+  const boostQuery = useBoost();
+  const boost = boostQuery.data;
+  const stakeQuery = useStake();
+  const stakeInfo = stakeQuery.data;
   const balance = useBalance().data;
   const send = useSend();
   const [side, setSide] = useState<SideName>("up");
@@ -31,7 +33,9 @@ export function CallPanel({ round, symbol }: { round: Round | null; symbol: stri
   // Assumes this round settles in the current epoch, with nothing else added before then.
   const eligible = min(atRisk, stakeInfo?.free ?? 0n);
   const counted = (boost?.epoch.totalAtRisk ?? 0n) + (round ? round.atRisk.up + round.atRisk.down : 0n) + atRisk;
-  const boostEst = boost && counted > 0n ? min((eligible * boost.pot) / counted, boost.cap) : 0n;
+  const boostEst = boost
+    ? boostPayout({ eligible, total: counted, pot: boost.pot, room: boost.cap, wigPrice: boost.wigPriceRaw, decimals: boost.wigDecimals })
+    : 0n;
 
   const open = round?.status === "open" && now < round.lockTs;
   const tooMuch = stake !== null && balance !== undefined && stake > balance;
@@ -97,7 +101,7 @@ export function CallPanel({ round, symbol }: { round: Round | null; symbol: stri
           <dl className="space-y-2.5 rounded-[10px] border border-line bg-bg p-3.5 text-sm [&>div]:flex [&>div]:justify-between [&_dd]:font-mono [&_dt]:text-muted">
             <div><dt>At risk</dt><dd>{sol(atRisk)} SOL</dd></div>
             <div><dt>If right</dt><dd className="text-up">+{sol(win)} SOL</dd></div>
-            <div><dt>+ $WIG boost (est.)</dt><dd className="text-accent">+{sol(boostEst)} SOL</dd></div>
+            <div className="flex-wrap gap-x-3"><dt>+ $WIG boost (est.)</dt><dd className="ml-auto text-accent"><Wig raw={boostEst} plus compact /></dd></div>
             <div><dt>If wrong you keep</dt><dd>{sol((stake ?? 0n) - atRisk)} SOL</dd></div>
           </dl>
           <p className="text-xs text-muted">Boost applies up to the $WIG you stake. Flat price or empty other side = full refund.</p>
@@ -108,6 +112,9 @@ export function CallPanel({ round, symbol }: { round: Round | null; symbol: stri
             </button>
           ) : (
             <ConnectButton className="min-h-13 w-full text-lg" />
+          )}
+          {publicKey && !stakeInfo && (boostQuery.isError || stakeQuery.isError) && (
+            <Notice error>Couldn&apos;t load your staked $WIG, so calling is paused to protect your boost. Retrying.</Notice>
           )}
           {send.isError && <Notice error>{send.error.message}</Notice>}
         </>

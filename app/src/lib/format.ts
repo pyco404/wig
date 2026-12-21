@@ -22,6 +22,10 @@ export function parseUnits(text: string, decimals: number): bigint | null {
   return v > 0n ? v : null;
 }
 
+/** Raw token units as text: "1,234.5", or "1.2M" when compact. */
+export const units = (raw: bigint, decimals: number, compact = false) =>
+  (Number(raw) / 10 ** decimals).toLocaleString("en-US", compact ? { notation: "compact", maximumFractionDigits: 2 } : { maximumFractionDigits: 2 });
+
 const SUB = "₀₁₂₃₄₅₆₇₈₉";
 /** Meme-token prices: $0.0₅1234 means five zeros after the point. */
 export function usd(p: number | null): string {

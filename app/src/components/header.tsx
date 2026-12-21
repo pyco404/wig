@@ -4,7 +4,8 @@ import { useWalletModal } from "@solana/wallet-adapter-react-ui";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useBoost } from "@/lib/chain";
-import { short, sol } from "@/lib/format";
+import { short, units } from "@/lib/format";
+import { Wig } from "./ui";
 
 const NAV = [["/", "Rounds"], ["/leaderboard", "Leaderboard"], ["/calls", "My calls"], ["/boost", "$WIG Boost"]] as const;
 
@@ -26,7 +27,7 @@ export function ConnectButton({ className = "" }: { className?: string }) {
 
 export function Header() {
   const path = usePathname();
-  const pot = useBoost().data?.pot;
+  const boost = useBoost().data;
   return (
     <header className="border-b border-line">
       <div className="mx-auto flex max-w-[1500px] flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
@@ -45,7 +46,9 @@ export function Header() {
         </nav>
         <div className="ml-auto flex items-center gap-2 sm:gap-3">
           <Link href="/boost" className="flex min-h-11 items-center gap-1.5 rounded-full border border-line bg-panel px-3 text-sm whitespace-nowrap text-muted sm:px-4">
-            <span className="hidden sm:inline">Boost pot</span><span className="sm:hidden">Pot</span> <span className="num text-accent">{pot === undefined ? "–" : sol(pot, 2)} SOL</span>
+            <span className="hidden sm:inline">Boost pot</span><span className="sm:hidden">Pot</span> <span className="num text-accent">
+              {!boost ? "–" : <><span className="hidden sm:inline"><Wig raw={boost.pot} compact /></span><span className="sm:hidden">{units(boost.pot, boost.wigDecimals, true)}</span></>}
+            </span>
           </Link>
           <ConnectButton />
         </div>
