@@ -81,6 +81,9 @@ pub mod wig {
     pub fn claim_boost(ctx: Context<ClaimBoost>) -> Result<()> {
         instructions::claim_boost(ctx)
     }
+    pub fn sweep_boost_sol(ctx: Context<SweepBoostSol>) -> Result<()> {
+        instructions::sweep_boost_sol(ctx)
+    }
     pub fn expire_epoch(ctx: Context<ExpireEpoch>) -> Result<()> {
         instructions::expire_epoch(ctx)
     }

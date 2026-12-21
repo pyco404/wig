@@ -1,14 +1,10 @@
+import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { Keypair, SystemProgram, type PublicKey } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 import { pda } from "@wig/client";
-import { DAY, Env, HOUR, sol } from "./env";
+import { DAY, Env, HOUR, sol, wig } from "./env";
 
 const M = 1_000_000; // 1M WIG is worth 1 SOL in these tests
-
-const deposit = (e: Env, amount: bigint) =>
-  e.send(e.admin, SystemProgram.transfer({
-    fromPubkey: e.admin.publicKey, toPubkey: pda.boostVault(), lamports: amount,
-  }));
 
 /** Up wins. `winner` risks 1 SOL with `staked` $WIG; `loser` risks 3 SOL with plenty. Both claimed. */
 async function settled(staked: number, e?: Env, id = 0) {
@@ -26,26 +22,29 @@ async function settled(staked: number, e?: Env, id = 0) {
   return { e, winner, loser, round };
 }
 
-const claimIx = (e: Env, u: Keypair, round: PublicKey, epoch: number) => e.ix.claimBoost(u.publicKey, round, epoch);
+const claimIx = (e: Env, u: Keypair, round: PublicKey, epoch: number) => e.ix.claimBoost(u.publicKey, round, epoch, e.wigMint, TOKEN_PROGRAM_ID);
 
 describe("boost", () => {
   it("pays eligible / epoch total at-risk, counting winners and losers", async () => {
     const { e, winner, round } = await settled(5 * M);
-    await deposit(e, sol(8));
+    await e.depositBoost(8 * M);
     expect(e.epoch(0).totalAtRisk.toString()).toBe(sol(4).toString());
     await e.closeAndFund(0);
-    // 1 / 4 of 8 SOL
-    const before = e.spare(pda.boostVault());
-    expect(await e.claimBoost(winner, round, 0)).toBe(sol(2));
-    expect(before - e.spare(pda.boostVault())).toBe(sol(2));
+    // 1 / 4 of 8M $WIG
+    const before = e.userStake(winner).amount;
+    expect(await e.claimBoost(winner, round, 0)).toBe(wig(2 * M));
+    // Paid from the pot straight into the stake, not the wallet.
+    expect(e.wigBalance(pda.boostWig())).toBe(wig(6 * M));
+    expect(e.userStake(winner).amount.sub(before).toString()).toBe(wig(2 * M).toString());
+    expect(e.wigBalance(pda.stakeVault())).toBe(wig(107 * M));
   });
 
   it("caps at the staked $WIG when it's worth less than the at-risk", async () => {
     const { e, winner, round } = await settled(0.25 * M);
     expect(e.position(round, winner).eligibleAtRisk.toString()).toBe(sol(0.25).toString());
-    await deposit(e, sol(8));
+    await e.depositBoost(8 * M);
     await e.closeAndFund(0);
-    expect(await e.claimBoost(winner, round, 0)).toBe(sol(0.5));
+    expect(await e.claimBoost(winner, round, 0)).toBe(wig(0.5 * M));
   });
 
   it("ignores $WIG that is only held in the wallet", async () => {
@@ -60,30 +59,30 @@ describe("boost", () => {
   it("uses the lower of the call-time and claim-time stake", async () => {
     const less = await settled(1 * M);
     await less.e.unstake(less.winner, 0.5 * M);
-    await deposit(less.e, sol(8));
+    await less.e.depositBoost(8 * M);
     await less.e.closeAndFund(0);
-    expect(await less.e.claimBoost(less.winner, less.round, 0)).toBe(sol(1));
+    expect(await less.e.claimBoost(less.winner, less.round, 0)).toBe(wig(1 * M));
 
     const more = await settled(0.5 * M);
     await more.e.stake(more.winner, 50 * M);
-    await deposit(more.e, sol(8));
+    await more.e.depositBoost(8 * M);
     await more.e.closeAndFund(0);
-    expect(await more.e.claimBoost(more.winner, more.round, 0)).toBe(sol(1));
+    expect(await more.e.claimBoost(more.winner, more.round, 0)).toBe(wig(1 * M));
   });
 
   it("gives nothing after unstaking, and a failed claim can be retried after staking again", async () => {
     const { e, winner, round } = await settled(1 * M);
-    await deposit(e, sol(8));
+    await e.depositBoost(8 * M);
     await e.unstake(winner, 1 * M);
     await e.closeAndFund(0);
     await e.fails("NoBoost", winner, claimIx(e, winner, round, 0));
     await e.stake(winner, 1 * M);
-    expect(await e.claimBoost(winner, round, 0)).toBe(sol(2));
+    expect(await e.claimBoost(winner, round, 0)).toBe(wig(2 * M));
   });
 
   it("rejects losers, double claims, other people's stakes and wrong epochs", async () => {
     const { e, winner, loser, round } = await settled(5 * M);
-    await deposit(e, sol(8));
+    await e.depositBoost(8 * M);
     await e.fails("WrongEpochState", winner, claimIx(e, winner, round, 0));
     await e.closeAndFund(0);
     await e.fails("NoBoost", loser, claimIx(e, loser, round, 0));
@@ -95,7 +94,7 @@ describe("boost", () => {
     await e.fails("AlreadyClaimed", winner, claimIx(e, winner, round, 0));
   });
 
-  it("limits each wallet to 5 SOL per epoch across all its positions", async () => {
+  it("limits each wallet to 5 SOL worth per epoch across all its positions", async () => {
     const e = await Env.create();
     const [winner, loser] = [e.wallet(), e.wallet()];
     await e.stake(winner, 100 * M);
@@ -111,13 +110,13 @@ describe("boost", () => {
       await e.settle(round, 101n);
       await e.claim(winner, round);
     }
-    // Each position's share is 3 / 10 of 13 SOL = 3.9
-    await deposit(e, sol(13));
+    // Each position's share is 3 / 10 of 13M $WIG = 3.9M
+    await e.depositBoost(13 * M);
     await e.closeAndFund(0);
-    expect(await e.claimBoost(winner, rounds[0], 0)).toBe(sol(3.9));
-    expect(await e.claimBoost(winner, rounds[1], 0)).toBe(sol(1.1));
+    expect(await e.claimBoost(winner, rounds[0], 0)).toBe(wig(3.9 * M));
+    expect(await e.claimBoost(winner, rounds[1], 0)).toBe(wig(1.1 * M));
     // What the cap held back is still set aside, and returns to the pot when the epoch expires.
-    expect(e.boostVault().reserved.toString()).toBe(sol(2.8).toString());
+    expect(e.boostVault().reserved.toString()).toBe(wig(2.8 * M).toString());
     e.advance(7 * DAY + 1);
     await e.send(winner, e.ix.expireEpoch(winner.publicKey, 0));
     expect(e.boostVault().reserved.toNumber()).toBe(0);
@@ -127,9 +126,9 @@ describe("boost", () => {
     const first = await settled(1 * M);
     const { e } = first;
     await e.send(e.admin, e.ix.updateConfig(e.admin.publicKey, { maxBoostPerEpoch: sol(0.5) }));
-    await deposit(e, sol(8));
+    await e.depositBoost(8 * M);
     await e.closeAndFund(0);
-    expect(await e.claimBoost(first.winner, first.round, 0)).toBe(sol(0.5));
+    expect(await e.claimBoost(first.winner, first.round, 0)).toBe(wig(0.5 * M));
     const next = await e.createRound(HOUR, 1);
     await e.call(first.winner, next, "up", sol(1), 100);
     await e.call(first.loser, next, "down", sol(1), 100);
@@ -137,28 +136,28 @@ describe("boost", () => {
     await e.settle(next, 101n);
     await e.claim(first.winner, next);
     await e.closeAndFund(1);
-    expect(await e.claimBoost(first.winner, next, 1)).toBe(sol(0.5));
+    expect(await e.claimBoost(first.winner, next, 1)).toBe(wig(0.5 * M));
   });
 
   it("rolls the unallocated share into the next epoch and never overspends", async () => {
     const first = await settled(1 * M);
     const { e } = first;
-    await deposit(e, sol(8));
+    await e.depositBoost(8 * M);
     await e.closeAndFund(0);
-    expect(e.epoch(0).reserved.toString()).toBe(sol(2).toString());
-    // Epoch 1 gets the 6 SOL that epoch 0 could never pay out, while 2 SOL stay promised.
+    expect(e.epoch(0).reserved.toString()).toBe(wig(2 * M).toString());
+    // Epoch 1 gets the 6M that epoch 0 could never pay out, while 2M stay promised.
     const second = await settled(1 * M, e, 1);
     await e.closeAndFund(1);
-    expect(e.epoch(1).pot.toString()).toBe(sol(6).toString());
-    expect(await e.claimBoost(second.winner, second.round, 1)).toBe(sol(1.5));
-    expect(await e.claimBoost(first.winner, first.round, 0)).toBe(sol(2));
+    expect(e.epoch(1).pot.toString()).toBe(wig(6 * M).toString());
+    expect(await e.claimBoost(second.winner, second.round, 1)).toBe(wig(1.5 * M));
+    expect(await e.claimBoost(first.winner, first.round, 0)).toBe(wig(2 * M));
     expect(e.boostVault().reserved.toNumber()).toBe(0);
-    expect(e.spare(pda.boostVault())).toBe(sol(4.5));
+    expect(e.wigBalance(pda.boostWig())).toBe(wig(4.5 * M));
   });
 
   it("expires unclaimed boost after 7 days, back into the pot", async () => {
     const { e, winner, round } = await settled(1 * M);
-    await deposit(e, sol(8));
+    await e.depositBoost(8 * M);
     await e.closeAndFund(0);
     e.advance(7 * DAY);
     await e.fails("TooEarly", winner, e.ix.expireEpoch(winner.publicKey, 0));
@@ -168,7 +167,7 @@ describe("boost", () => {
     await e.fails("WrongEpochState", winner, e.ix.expireEpoch(winner.publicKey, 0));
     expect(e.boostVault().reserved.toNumber()).toBe(0);
     await e.closeAndFund(1);
-    expect(e.epoch(1).pot.toString()).toBe(sol(8).toString());
+    expect(e.epoch(1).pot.toString()).toBe(wig(8 * M).toString());
   });
 
   it("counts a round in the epoch it settles in, not the one it was called in", async () => {
@@ -195,6 +194,46 @@ describe("boost", () => {
     await e.closeAndFund(0);
     expect(e.epoch(1).startTs.toNumber()).toBe(e.epoch(0).endTs.toNumber());
     await e.fails("WrongEpochState", e.keeper, e.ix.fundEpoch(e.keeper.publicKey, 0));
+  });
+
+  it("measures the cap by value at the current $WIG price", async () => {
+    const { e, winner, round } = await settled(5 * M);
+    await e.depositBoost(8 * M);
+    await e.closeAndFund(0);
+    // $WIG triples: a 2M share is now worth 6 SOL, so only 5 SOL worth is paid.
+    await e.send(e.keeper, e.ix.setWigPrice(e.keeper.publicKey, 3_000_000_000n));
+    expect(await e.claimBoost(winner, round, 0)).toBe((wig(2 * M) * 5n) / 6n);
+  });
+
+  it("auto-staked boost adds capacity and has the normal 7 day cooldown", async () => {
+    const { e, winner, round } = await settled(1 * M);
+    await e.depositBoost(8 * M);
+    await e.closeAndFund(0);
+    await e.claimBoost(winner, round, 0);
+    const next = await e.createRound(HOUR, 1);
+    await e.call(winner, next, "up", sol(3), 100);
+    expect(e.position(next, winner).eligibleAtRisk.toString()).toBe(sol(3).toString());
+    e.setTime(e.round(next).lockTs.toNumber());
+    await e.cancel(next);
+    await e.claim(winner, next);
+    const account = e.setWig(winner.publicKey, 0);
+    await e.unstake(winner, 3 * M);
+    await expect(e.withdraw(winner)).rejects.toThrow("CooldownActive");
+    e.advance(7 * DAY);
+    await e.withdraw(winner);
+    expect(e.wigBalance(account)).toBe(wig(3 * M));
+  });
+
+  it("SOL sent to the vault never counts as pot; only the admin can sweep it", async () => {
+    const { e, winner } = await settled(1 * M);
+    await e.send(e.admin, SystemProgram.transfer({ fromPubkey: e.admin.publicKey, toPubkey: pda.boostVault(), lamports: sol(2) }));
+    await e.closeAndFund(0);
+    expect(e.epoch(0).pot.toNumber()).toBe(0);
+    const wallet = Keypair.generate().publicKey;
+    await e.fails("Unauthorized", winner, e.ix.sweepBoostSol(winner.publicKey, winner.publicKey));
+    await e.send(e.admin, e.ix.sweepBoostSol(e.admin.publicKey, wallet));
+    expect(e.balance(wallet)).toBe(sol(2));
+    await e.fails("NothingToSweep", e.admin, e.ix.sweepBoostSol(e.admin.publicKey, wallet));
   });
 });
 

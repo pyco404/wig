@@ -42,6 +42,8 @@ pub enum WigError {
     BoostExpired,
     #[msg("Round still owes payouts")]
     PayoutsOutstanding,
+    #[msg("There is no SOL to sweep")]
+    NothingToSweep,
     #[msg("Vault balance is too low")]
     InsufficientVault,
     #[msg("You don't have that much $WIG staked")]

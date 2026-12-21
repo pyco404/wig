@@ -14,7 +14,7 @@ pub struct Config {
     pub max_risk: u8,
     pub price_source: PriceSource,
     pub bump: u8,
-    /// Most boost one wallet can receive per epoch, in lamports.
+    /// Most boost one wallet can receive per epoch: its value in lamports when claimed.
     pub max_boost_per_epoch: u64,
     pub reserved: [u8; 56],
 }
@@ -150,6 +150,7 @@ pub struct Position {
     /// min(at_risk, unused staked $WIG value) when the call was placed.
     pub eligible_at_risk: u64,
     pub payout: u64,
+    /// Raw $WIG.
     pub boost_paid: u64,
     /// Set at claim if this position won.
     pub boost_epoch: Option<u64>,
@@ -182,16 +183,18 @@ pub struct UserStake {
 pub struct BoostClaim {
     pub user: Pubkey,
     pub epoch: u64,
+    /// Lamport value of the boost received, priced at each claim.
     pub claimed: u64,
     pub bump: u8,
 }
 
-/// Creator fees arrive here as plain SOL transfers.
+/// Bookkeeping for the boost pot. The $WIG itself is in the `boost_wig` token account.
+/// Rounding dust from rounds lands here as SOL.
 #[account]
 #[derive(InitSpace)]
 pub struct BoostVault {
     pub current_epoch: u64,
-    /// Lamports set aside for funded epochs and not yet claimed or expired.
+    /// Raw $WIG set aside for funded epochs and not yet claimed or expired.
     pub reserved: u64,
     pub bump: u8,
 }
@@ -206,6 +209,7 @@ pub struct BoostEpoch {
     pub total_at_risk: u64,
     /// Upper bound on the eligible at-risk of winners.
     pub winner_eligible: u64,
+    /// Raw $WIG, like `reserved` and `claimed`. The at-risk totals above are lamports.
     pub pot: u64,
     /// The part of `pot` winners could claim. The rest never leaves the free balance.
     pub reserved: u64,

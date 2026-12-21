@@ -56,6 +56,8 @@ export const pda = {
     find(Buffer.from("round"), mint.toBuffer(), i64(duration), u64(id)),
   stake: (user: PublicKey) => find(Buffer.from("stake"), user.toBuffer()),
   stakeVault: () => find(Buffer.from("stake_vault")),
+  /** Token account holding the boost pot. Deposit $WIG here. */
+  boostWig: () => find(Buffer.from("boost_wig")),
   boostClaim: (epoch: number | bigint | anchor.BN, user: PublicKey) =>
     find(Buffer.from("boost_claim"), u64(epoch), user.toBuffer()),
   vault: (round: PublicKey) => find(Buffer.from("vault"), round.toBuffer()),
@@ -74,13 +76,16 @@ export function wigAta(mint: PublicKey, user: PublicKey, tokenProgram: PublicKey
   )[0];
 }
 
+/** Raw balance of a token account. Browsers need this package's Buffer for 64-bit reads. */
+export const tokenAmount = (data: Uint8Array): bigint => Buffer.from(data).readBigUInt64LE(64);
+
 /** The user's $WIG account and raw balance, or null if they have none. */
 export async function findWigAccount(connection: Connection, mint: PublicKey, user: PublicKey) {
   const programs = [TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID];
   const keys = programs.map((p) => wigAta(mint, user, p));
   const infos: (AccountInfo<Buffer> | null)[] = await connection.getMultipleAccountsInfo(keys);
   const i = infos.findIndex((a) => a !== null && a.data.length >= 72);
-  return i < 0 ? null : { address: keys[i], tokenProgram: programs[i], amount: Buffer.from(infos[i]!.data).readBigUInt64LE(64) };
+  return i < 0 ? null : { address: keys[i], tokenProgram: programs[i], amount: tokenAmount(infos[i]!.data) };
 }
 
 type Ref = { key: PublicKey; mint: PublicKey; duration: number };
@@ -109,7 +114,7 @@ export function instructions(program: WigProgram) {
         .accountsStrict({ admin, config }).instruction(),
     initStaking: (admin: PublicKey, wigMint: PublicKey, tokenProgram: PublicKey) =>
       m.initStaking().accountsStrict({
-        admin, config, wigMint, stakeVault: pda.stakeVault(), tokenProgram, systemProgram: system,
+        admin, config, wigMint, stakeVault: pda.stakeVault(), boostWig: pda.boostWig(), tokenProgram, systemProgram: system,
       }).instruction(),
     /** Amounts are raw $WIG units. */
     stakeWig: (user: PublicKey, wigMint: PublicKey, tokenProgram: PublicKey, amount: bigint) =>
@@ -168,12 +173,17 @@ export function instructions(program: WigProgram) {
         keeper, config, boostVault, epoch: pda.epoch(id), nextEpoch: pda.epoch(id + 1), systemProgram: system,
       }).instruction(),
     fundEpoch: (keeper: PublicKey, id: number) =>
-      m.fundEpoch().accountsStrict({ keeper, config, boostVault, epoch: pda.epoch(id) }).instruction(),
-    claimBoost: (user: PublicKey, round: PublicKey, epochId: number) =>
+      m.fundEpoch().accountsStrict({
+        keeper, config, boostVault, epoch: pda.epoch(id), boostWig: pda.boostWig(),
+      }).instruction(),
+    claimBoost: (user: PublicKey, round: PublicKey, epochId: number, wigMint: PublicKey, tokenProgram: PublicKey) =>
       m.claimBoost().accountsStrict({
         user, config, position: pda.position(round, user), boostVault, epoch: pda.epoch(epochId),
-        userStake: pda.stake(user), boostClaim: pda.boostClaim(epochId, user), systemProgram: system,
+        userStake: pda.stake(user), boostClaim: pda.boostClaim(epochId, user), wigMint,
+        boostWig: pda.boostWig(), stakeVault: pda.stakeVault(), tokenProgram, systemProgram: system,
       }).instruction(),
+    sweepBoostSol: (admin: PublicKey, destination: PublicKey) =>
+      m.sweepBoostSol().accountsStrict({ admin, config, boostVault, destination }).instruction(),
     expireEpoch: (signer: PublicKey, id: number) =>
       m.expireEpoch().accountsStrict({ signer, boostVault, epoch: pda.epoch(id) }).instruction(),
   } satisfies Record<string, (...args: never[]) => Promise<TransactionInstruction>>;
@@ -184,6 +194,10 @@ export function estimateWin(atRisk: bigint, mySide: bigint, otherSide: bigint): 
   const total = mySide + atRisk;
   return total === 0n ? 0n : (atRisk * otherSide) / total;
 }
+
+/** Lamport value of a raw $WIG amount, rounded the way the program does. */
+export const wigValue = (raw: bigint, wigPrice: bigint, decimals: number): bigint =>
+  (raw * wigPrice) / (10n ** BigInt(decimals) * BigInt(WIG_PRICE_SCALE));
 
 /** How long after a missed lock or settle anyone can refund a round. */
 export const refundDelay = (duration: number): number => Math.max(HOUR, duration);

@@ -19,6 +19,8 @@ pub const STAKE_SEED: &[u8] = b"stake";
 #[constant]
 pub const STAKE_VAULT_SEED: &[u8] = b"stake_vault";
 #[constant]
+pub const BOOST_WIG_SEED: &[u8] = b"boost_wig";
+#[constant]
 pub const BOOST_CLAIM_SEED: &[u8] = b"boost_claim";
 
 /// Token prices are USD scaled by 1e12. (Too big a literal for `#[constant]`.)
@@ -34,7 +36,7 @@ pub const DAY: i64 = 86_400;
 pub const DURATIONS: [i64; 5] = [HOUR, 4 * HOUR, DAY, 7 * DAY, 30 * DAY];
 pub const RISK_STEP: u8 = 5;
 
-/// Default limit on the boost one wallet can receive per epoch: 5 SOL. (Too big a literal for `#[constant]`.)
+/// Default limit on the value of boost one wallet can receive per epoch: 5 SOL. (Too big a literal for `#[constant]`.)
 pub const DEFAULT_MAX_BOOST_PER_EPOCH: u64 = 5_000_000_000;
 /// How long winners can claim boost after an epoch is funded.
 #[constant]

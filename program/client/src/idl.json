@@ -259,6 +259,7 @@
         },
         {
           "name": "user_stake",
+          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -310,6 +311,61 @@
               }
             ]
           }
+        },
+        {
+          "name": "wig_mint",
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "boost_wig",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  111,
+                  111,
+                  115,
+                  116,
+                  95,
+                  119,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "stake_vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  116,
+                  97,
+                  107,
+                  101,
+                  95,
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "token_program"
         },
         {
           "name": "system_program",
@@ -825,6 +881,27 @@
               }
             ]
           }
+        },
+        {
+          "name": "boost_wig",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  111,
+                  111,
+                  115,
+                  116,
+                  95,
+                  119,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
         }
       ],
       "args": []
@@ -1019,6 +1096,28 @@
                   117,
                   108,
                   116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "boost_wig",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  111,
+                  111,
+                  115,
+                  116,
+                  95,
+                  119,
+                  105,
+                  103
                 ]
               }
             ]
@@ -1620,6 +1719,75 @@
       ]
     },
     {
+      "name": "sweep_boost_sol",
+      "discriminator": [
+        138,
+        88,
+        68,
+        175,
+        236,
+        204,
+        16,
+        120
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "boost_vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  111,
+                  111,
+                  115,
+                  116,
+                  95,
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "destination",
+          "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "update_config",
       "discriminator": [
         29,
@@ -2144,46 +2312,51 @@
     },
     {
       "code": 6020,
+      "name": "NothingToSweep",
+      "msg": "There is no SOL to sweep"
+    },
+    {
+      "code": 6021,
       "name": "InsufficientVault",
       "msg": "Vault balance is too low"
     },
     {
-      "code": 6021,
+      "code": 6022,
       "name": "NotEnoughStaked",
       "msg": "You don't have that much $WIG staked"
     },
     {
-      "code": 6022,
+      "code": 6023,
       "name": "CapacityInUse",
       "msg": "Your open calls are using this $WIG. Wait for them to settle, or unstake less"
     },
     {
-      "code": 6023,
+      "code": 6024,
       "name": "NothingToWithdraw",
       "msg": "Nothing is waiting to be withdrawn"
     },
     {
-      "code": 6024,
+      "code": 6025,
       "name": "CooldownActive",
       "msg": "The 7 day unstaking cooldown isn't over yet"
     },
     {
-      "code": 6025,
+      "code": 6026,
       "name": "MissingStake",
       "msg": "Pass the user's stake account"
     },
     {
-      "code": 6026,
+      "code": 6027,
       "name": "AlreadyReleased",
       "msg": "Boost capacity was already released"
     },
     {
-      "code": 6027,
+      "code": 6028,
       "name": "ReleaseCapacityFirst",
       "msg": "Release the position's boost capacity first"
     },
     {
-      "code": 6028,
+      "code": 6029,
       "name": "BoostCapReached",
       "msg": "You've reached the boost limit for this epoch"
     }
@@ -2207,6 +2380,9 @@
           },
           {
             "name": "claimed",
+            "docs": [
+              "Lamport value of the boost received, priced at each claim."
+            ],
             "type": "u64"
           },
           {
@@ -2269,6 +2445,9 @@
           },
           {
             "name": "pot",
+            "docs": [
+              "Raw $WIG, like `reserved` and `claimed`. The at-risk totals above are lamports."
+            ],
             "type": "u64"
           },
           {
@@ -2308,7 +2487,8 @@
     {
       "name": "BoostVault",
       "docs": [
-        "Creator fees arrive here as plain SOL transfers."
+        "Bookkeeping for the boost pot. The $WIG itself is in the `boost_wig` token account.",
+        "Rounding dust from rounds lands here as SOL."
       ],
       "type": {
         "kind": "struct",
@@ -2320,7 +2500,7 @@
           {
             "name": "reserved",
             "docs": [
-              "Lamports set aside for funded epochs and not yet claimed or expired."
+              "Raw $WIG set aside for funded epochs and not yet claimed or expired."
             ],
             "type": "u64"
           },
@@ -2438,7 +2618,7 @@
           {
             "name": "max_boost_per_epoch",
             "docs": [
-              "Most boost one wallet can receive per epoch, in lamports."
+              "Most boost one wallet can receive per epoch: its value in lamports when claimed."
             ],
             "type": "u64"
           },
@@ -2456,6 +2636,9 @@
     },
     {
       "name": "EpochFunded",
+      "docs": [
+        "`pot` is raw $WIG, as is `amount` in BoostClaimed."
+      ],
       "type": {
         "kind": "struct",
         "fields": [
@@ -2544,6 +2727,9 @@
           },
           {
             "name": "boost_paid",
+            "docs": [
+              "Raw $WIG."
+            ],
             "type": "u64"
           },
           {
@@ -2958,6 +3144,11 @@
       "name": "BOOST_VAULT_SEED",
       "type": "bytes",
       "value": "[98, 111, 111, 115, 116, 95, 118, 97, 117, 108, 116]"
+    },
+    {
+      "name": "BOOST_WIG_SEED",
+      "type": "bytes",
+      "value": "[98, 111, 111, 115, 116, 95, 119, 105, 103]"
     },
     {
       "name": "CONFIG_SEED",

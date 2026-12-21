@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import * as anchor from "@coral-xyz/anchor";
-import { AccountLayout, MintLayout, TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import { AccountLayout, createTransferInstruction, MintLayout, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { Keypair, PublicKey, Transaction, type Connection, type TransactionInstruction } from "@solana/web3.js";
 import { address, getTransactionDecoder, lamports as toLamports } from "@solana/kit";
 import { FailedTransactionMetadata, LiteSVM } from "litesvm";
@@ -183,8 +183,13 @@ export class Env {
   }
   async claimBoost(user: Keypair, round: PublicKey, epoch: number): Promise<bigint> {
     // Read the position, because the first claim of an epoch also pays rent for the tally account.
-    await this.send(user, this.ix.claimBoost(user.publicKey, round, epoch));
+    await this.send(user, this.ix.claimBoost(user.publicKey, round, epoch, this.wigMint, TOKEN_PROGRAM_ID));
     return BigInt(this.position(round, user).boostPaid.toString());
+  }
+  /** Puts whole $WIG in the boost pot. */
+  async depositBoost(whole: number) {
+    const from = this.setWig(this.admin.publicKey, whole);
+    await this.send(this.admin, Promise.resolve(createTransferInstruction(from, pda.boostWig(), this.admin.publicKey, wig(whole))));
   }
   async closeAndFund(id: number) {
     this.setTime(Math.max(this.now(), this.epoch(id).endTs.toNumber()));

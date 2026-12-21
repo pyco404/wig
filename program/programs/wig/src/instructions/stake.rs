@@ -39,11 +39,16 @@ pub struct InitStaking<'info> {
         token::mint = wig_mint, token::authority = config, token::token_program = token_program
     )]
     pub stake_vault: InterfaceAccount<'info, TokenAccount>,
+    #[account(
+        init, payer = admin, seeds = [BOOST_WIG_SEED], bump,
+        token::mint = wig_mint, token::authority = config, token::token_program = token_program
+    )]
+    pub boost_wig: InterfaceAccount<'info, TokenAccount>,
     pub token_program: Interface<'info, TokenInterface>,
     pub system_program: Program<'info, System>,
 }
 
-/// Creates the $WIG stake vault. Separate from init_config so an existing deployment can add staking.
+/// Creates the $WIG stake vault and boost pot. Separate from init_config so an existing deployment can add staking.
 pub fn init_staking(ctx: Context<InitStaking>) -> Result<()> {
     let config = &mut ctx.accounts.config;
     if config.max_boost_per_epoch == 0 {
