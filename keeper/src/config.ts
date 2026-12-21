@@ -16,11 +16,11 @@ const num = (name: string, fallback: number): number => {
 
 export const config = {
   rpcUrl: str("RPC_URL", "https://api.devnet.solana.com"),
-  priceRpcUrl: str("PRICE_RPC_URL", "https://api.mainnet-beta.solana.com"),
   wigPriceMint: process.env.WIG_PRICE_MINT || null,
   wigPriceSol: num("WIG_PRICE_SOL", 0),
   maxTokens: num("MAX_TOKENS", 10),
   minAgeMinutes: num("MIN_AGE_MINUTES", 30),
+  maxAgeDays: num("MAX_AGE_DAYS", 30),
   minLiquiditySol: num("MIN_LIQUIDITY_SOL", 50),
   durations: str("DURATIONS_SECONDS", "3600,14400,86400,604800,2592000").split(",").map(Number),
   twapWindow: num("TWAP_WINDOW_SECONDS", 300),

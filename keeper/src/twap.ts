@@ -23,14 +23,6 @@ export function twap(samples: Sample[], end: number, window: number, sampleSecon
   return longestGap > window / 2 ? null : sum / window;
 }
 
-/** One sample from several sources: their average, or null if any is missing or they disagree. */
-export function combine(prices: (number | undefined)[], maxDeviation: number): number | null {
-  if (!prices.length || prices.some((p) => !p || !Number.isFinite(p) || p <= 0)) return null;
-  const v = prices as number[];
-  const mean = v.reduce((a, b) => a + b, 0) / v.length;
-  return (Math.max(...v) - Math.min(...v)) / mean > maxDeviation ? null : mean;
-}
-
 /** USD to the program's fixed-point price. */
 export function toOnChain(usd: number): bigint {
   return BigInt(Math.round(usd * PRICE_SCALE));

@@ -1,21 +1,20 @@
-import { DAY, type RoundAccount, variant, type StatusName } from "@wig/client";
+import { refundDelay, type RoundAccount, variant, type StatusName } from "@wig/client";
 
 export type RoundAction = "none" | "cancel" | "lock" | "settle" | "close";
-
-const GRACE = DAY;
 
 /** What a round needs right now. Mirrors the program's own rules. */
 export function nextAction(r: RoundAccount, now: number, retention: number): RoundAction {
   const status = variant<StatusName>(r.status);
+  const delay = refundDelay(r.duration.toNumber());
   const [lock, end] = [r.lockTs.toNumber(), r.endTs.toNumber()];
   if (status === "open") {
     if (now < lock) return "none";
-    if (r.upAtRisk.isZero() || r.downAtRisk.isZero() || now >= lock + GRACE) return "cancel";
+    if (r.upAtRisk.isZero() || r.downAtRisk.isZero() || now >= lock + delay) return "cancel";
     return now < end ? "lock" : "none";
   }
   if (status === "locked") {
     if (now < end) return "none";
-    return now >= end + GRACE ? "cancel" : "settle";
+    return now >= end + delay ? "cancel" : "settle";
   }
   if (!r.owed.isZero()) return "none";
   const empty = r.upCount + r.downCount === 0;

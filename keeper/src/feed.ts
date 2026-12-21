@@ -1,36 +1,36 @@
-import type { PumpReader } from "./pump";
+import { poolPrices } from "./dexscreener";
 import { usdPrices, WSOL } from "./jupiter";
-import { combine } from "./twap";
-
-/** A source returns USD prices by mint. Add an oracle by adding one of these. */
-export type PriceSource = { name: string; read(mints: string[], solUsd: number): Promise<Map<string, number>> };
-
-export const pumpSource = (reader: PumpReader): PriceSource => ({
-  name: "pump.fun",
-  read: async (mints, solUsd) =>
-    new Map([...(await reader.solPrices(mints))].map(([mint, sol]) => [mint, sol * solUsd])),
-});
 
 export type Feed = {
   solUsd: number;
+  /** Jupiter prices that passed the check. */
   agreed: Map<string, number>;
-  rejected: { mint: string; prices: (number | undefined)[] }[];
+  rejected: { mint: string; price?: number; reference?: number }[];
 };
 export type ReadPrices = (mints: string[]) => Promise<Feed>;
 
-/** Reads Jupiter and every other source, and returns one agreed price per mint. */
-export async function readFeed(mints: string[], others: PriceSource[], maxDeviation: number) {
-  const jupiter = await usdPrices([WSOL, ...mints]);
-  const solUsd = jupiter.get(WSOL);
-  if (!solUsd) throw new Error("No SOL price");
-  const rest = await Promise.all(others.map((s) => s.read(mints, solUsd)));
-  const agreed = new Map<string, number>();
+/** Relative distance of a price from its reference, or null if either is unusable. */
+export function divergence(price: number | undefined, reference: number | undefined): number | null {
+  if (!price || !reference || !(price > 0) || !(reference > 0)) return null;
+  return Math.abs(price / reference - 1);
+}
+
+/** Jupiter's price for each mint, dropped when the deepest DEX pool disagrees by more than `maxDivergence`. */
+export function vet(mints: string[], jupiter: Map<string, number>, pools: Map<string, number>, maxDivergence: number) {
+  const agreed: Feed["agreed"] = new Map();
   const rejected: Feed["rejected"] = [];
   for (const mint of mints) {
-    const prices = [jupiter.get(mint), ...rest.map((r) => r.get(mint))];
-    const price = combine(prices, maxDeviation);
-    if (price === null) rejected.push({ mint, prices });
-    else agreed.set(mint, price);
+    const [price, reference] = [jupiter.get(mint), pools.get(mint)];
+    const d = divergence(price, reference);
+    if (d !== null && d <= maxDivergence) agreed.set(mint, price!);
+    else rejected.push({ mint, price, reference });
   }
-  return { solUsd, agreed, rejected, jupiter, others: rest };
+  return { agreed, rejected };
+}
+
+export async function readFeed(mints: string[], maxDivergence: number): Promise<Feed> {
+  const [jupiter, pools] = await Promise.all([usdPrices([WSOL, ...mints]), poolPrices(mints)]);
+  const solUsd = jupiter.get(WSOL);
+  if (!solUsd) throw new Error("No SOL price");
+  return { solUsd, ...vet(mints, jupiter, pools, maxDivergence) };
 }

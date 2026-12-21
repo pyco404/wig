@@ -1,12 +1,12 @@
 import * as anchor from "@coral-xyz/anchor";
-import { PublicKey } from "@solana/web3.js";
 import type { RoundAccount } from "@wig/client";
 import { describe, expect, it } from "vitest";
+import { deepestPoolPrices } from "../src/dexscreener";
+import { divergence, vet } from "../src/feed";
 import type { JupiterToken } from "../src/jupiter";
 import { needsSamples, nextAction } from "../src/lifecycle";
 import { eligible } from "../src/listing";
-import { curvePrice, parsePool, poolPrice } from "../src/pump";
-import { combine, SampleStore, toOnChain, twap } from "../src/twap";
+import { SampleStore, toOnChain, twap } from "../src/twap";
 
 const every10 = (from: number, to: number, price: (ts: number) => number) =>
   Array.from({ length: (to - from) / 10 + 1 }, (_, i) => ({ ts: from + i * 10, price: price(from + i * 10) }));
@@ -29,13 +29,24 @@ describe("twap", () => {
   });
 });
 
-describe("combine", () => {
-  it("averages sources that agree", () => expect(combine([1, 1.02], 0.05)).toBeCloseTo(1.01));
-  it("rejects disagreement, missing or bad prices", () => {
-    expect(combine([1, 1.1], 0.05)).toBeNull();
-    expect(combine([1, undefined], 0.05)).toBeNull();
-    expect(combine([1, 0], 0.05)).toBeNull();
-    expect(combine([NaN, 1], 0.05)).toBeNull();
+describe("price check", () => {
+  const pair = (address: string, priceUsd: string, usd: number, chainId = "solana") => ({ chainId, baseToken: { address }, priceUsd, liquidity: { usd } });
+  it("uses the deepest Solana pool on any DEX as the reference", () => {
+    const m = deepestPoolPrices([pair("a", "1", 10), pair("a", "2", 99), pair("a", "3", 50), pair("b", "7", 1), pair("a", "9", 1e9, "base"), pair("c", "0", 5)]);
+    expect([...m]).toEqual([["a", 2], ["b", 7]]);
+  });
+  it("keeps Jupiter's own price within 10%, and drops the rest", () => {
+    const jupiter = new Map([["ok", 1.09], ["edge", 0.91], ["far", 1.11], ["alone", 1]]);
+    const pools = new Map([["ok", 1], ["edge", 1], ["far", 1], ["missing", 1]]);
+    const r = vet(["ok", "edge", "far", "alone", "missing"], jupiter, pools, 0.1);
+    expect([...r.agreed]).toEqual([["ok", 1.09], ["edge", 0.91]]);
+    expect(r.rejected.map((x) => x.mint)).toEqual(["far", "alone", "missing"]);
+  });
+  it("treats zero, NaN and missing prices as unusable", () => {
+    for (const bad of [0, NaN, undefined, -1]) {
+      expect(divergence(bad, 1)).toBeNull();
+      expect(divergence(1, bad)).toBeNull();
+    }
   });
   it("scales to the program's units", () => expect(toOnChain(0.0000019245)).toBe(1_924_500n));
 });
@@ -53,14 +64,21 @@ describe("sample store", () => {
 
 describe("listing filter", () => {
   const now = 1_800_000_000;
+  const DAY_MIN = 24 * 60;
   const token = (over: Partial<JupiterToken>, ageMin = 60): JupiterToken => ({
-    id: "x", symbol: "X", decimals: 6, launchpad: "pump.fun", liquidity: 6000,
+    id: "x", symbol: "X", decimals: 6, liquidity: 6000,
     firstPool: { createdAt: new Date((now - ageMin * 60) * 1000).toISOString() }, ...over,
   });
-  const run = (...t: JupiterToken[]) => eligible(t, 100, now, { minAgeMinutes: 30, minLiquiditySol: 50 }).map((x) => x.id);
-  it("needs 30 minutes, 50 SOL and pump.fun", () => {
+  const run = (...t: JupiterToken[]) =>
+    eligible(t, 100, now, { minAgeMinutes: 30, maxAgeDays: 30, minLiquiditySol: 50 }).map((x) => x.id);
+  it("needs 30 minutes, at most 30 days and 50 SOL", () => {
     expect(run(token({ id: "ok" }), token({ id: "young" }, 29), token({ id: "thin", liquidity: 4999 }),
-      token({ id: "other", launchpad: "letsbonk.fun" }), token({ id: "edge", liquidity: 5000 }, 30))).toEqual(["ok", "edge"]);
+      token({ id: "edge", liquidity: 5000 }, 30), token({ id: "month" }, 30 * DAY_MIN), token({ id: "old" }, 30 * DAY_MIN + 1),
+      token({ id: "ageless", firstPool: undefined }))).toEqual(["ok", "edge", "month"]);
+  });
+  it("accepts any launchpad or none", () => {
+    expect(run(token({ id: "pump", launchpad: "pump.fun" }), token({ id: "ray", launchpad: "raydium-launchlab" }),
+      token({ id: "met", launchpad: "met-dbc" }), token({ id: "none" }))).toEqual(["pump", "ray", "met", "none"]);
   });
   it("puts the busiest first", () => {
     const vol = (id: string, v: number) => token({ id, stats1h: { buyVolume: v, sellVolume: v } });
@@ -68,43 +86,11 @@ describe("listing filter", () => {
   });
 });
 
-describe("pump.fun accounts", () => {
-  const wsol = new PublicKey("So11111111111111111111111111111111111111112");
-  const [mint, base, quote] = [1, 2, 3].map((n) => new PublicKey(Buffer.alloc(32, n)));
-  const pool = (len: number, quoteMint = wsol, virtual = 0n) => {
-    const d = Buffer.alloc(len);
-    mint.toBuffer().copy(d, 43);
-    quoteMint.toBuffer().copy(d, 75);
-    base.toBuffer().copy(d, 139);
-    quote.toBuffer().copy(d, 171);
-    if (len >= 261) d.writeBigUInt64LE(virtual, 245);
-    return d;
-  };
-  it("adds virtual quote reserves to the pool price", () => {
-    const p = parsePool(pool(301, wsol, 5_000_000_000n), mint)!;
-    expect(p.base.equals(base) && p.quote.equals(quote)).toBe(true);
-    expect(poolPrice(p, 100_000_000n, 95_000_000_000n, 6)).toBeCloseTo(1, 12);
-  });
-  it("handles old pools, and refuses other quotes and mints", () => {
-    expect(parsePool(pool(211), mint)!.virtualQuote).toBe(0n);
-    expect(parsePool(pool(301, base), mint)).toBeNull();
-    expect(parsePool(pool(301), base)).toBeNull();
-  });
-  it("prices a live curve and ignores a completed one", () => {
-    const d = Buffer.alloc(151);
-    d.writeBigUInt64LE(1_000_000_000_000n, 8);
-    d.writeBigUInt64LE(30_000_000_000n, 16);
-    expect(curvePrice(d, 6)).toBeCloseTo(0.00003, 12);
-    d[48] = 1;
-    expect(curvePrice(d, 6)).toBeNull();
-  });
-});
-
 describe("round actions", () => {
   const bn = (n: number) => new anchor.BN(n);
   const DAY = 86400;
   const round = (over: object) => ({
-    status: { open: {} }, lockTs: bn(1000), endTs: bn(4600), settledTs: bn(0), upAtRisk: bn(1), downAtRisk: bn(1),
+    status: { open: {} }, duration: bn(3600), lockTs: bn(1000), endTs: bn(4600), settledTs: bn(0), upAtRisk: bn(1), downAtRisk: bn(1),
     owed: bn(2), upCount: 1, downCount: 1, ...over,
   }) as unknown as RoundAccount;
   const act = (over: object, now: number) => nextAction(round(over), now, 30 * DAY);
@@ -112,14 +98,17 @@ describe("round actions", () => {
     expect(act({}, 999)).toBe("none");
     expect(act({}, 1000)).toBe("lock");
     expect(act({ downAtRisk: bn(0) }, 1000)).toBe("cancel");
-    expect(act({}, 4600)).toBe("none");
-    expect(act({}, 1000 + DAY)).toBe("cancel");
+    // Refund delay is max(1h, duration)
+    expect(act({}, 1000 + 3600)).toBe("cancel");
+    expect(act({ duration: bn(DAY), endTs: bn(1000 + DAY) }, 1000 + DAY - 1)).toBe("lock");
   });
   it("locked", () => {
     const locked = { status: { locked: {} } };
     expect(act(locked, 4599)).toBe("none");
     expect(act(locked, 4600)).toBe("settle");
-    expect(act(locked, 4600 + DAY)).toBe("cancel");
+    expect(act(locked, 4600 + 3599)).toBe("settle");
+    expect(act(locked, 4600 + 3600)).toBe("cancel");
+    expect(act({ ...locked, duration: bn(7 * DAY) }, 4600 + 7 * DAY - 1)).toBe("settle");
   });
   it("final", () => {
     const won = { status: { upWon: {} }, settledTs: bn(5000) };

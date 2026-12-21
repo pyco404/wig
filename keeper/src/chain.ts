@@ -2,7 +2,7 @@ import {
   ComputeBudgetProgram, PublicKey, SYSVAR_CLOCK_PUBKEY, Transaction, type Connection, type Keypair,
   type TransactionInstruction,
 } from "@solana/web3.js";
-import { getProgram, instructions, pda, roundFilters, type RoundAccount, type StatusName } from "@wig/client";
+import { getProgram, instructions, pda, positionFilters, roundFilters, variant, type RoundAccount, type StatusName } from "@wig/client";
 
 export type RoundRow = { key: PublicKey; account: RoundAccount };
 
@@ -24,6 +24,23 @@ export class Chain {
   async rounds(status: StatusName): Promise<RoundRow[]> {
     const rows = await this.program.account.round.all([roundFilters.status(status)]);
     return rows.map((r) => ({ key: r.publicKey, account: r.account }));
+  }
+
+  async reservingPositions() {
+    return (await this.program.account.position.all([positionFilters.reserving()])).map((p) => p.account);
+  }
+
+  /** Which of these rounds are over. A closed round account counts. */
+  async finished(rounds: string[]): Promise<Set<string>> {
+    const out = new Set<string>();
+    for (let i = 0; i < rounds.length; i += 100) {
+      const keys = rounds.slice(i, i + 100);
+      const accounts = await this.program.account.round.fetchMultiple(keys);
+      accounts.forEach((a, j) => {
+        if (!a || !["open", "locked"].includes(variant(a.status))) out.add(keys[j]);
+      });
+    }
+    return out;
   }
 
   config = () => this.program.account.config.fetch(pda.config());

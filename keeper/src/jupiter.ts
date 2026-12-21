@@ -9,7 +9,6 @@ export type JupiterToken = {
   symbol: string;
   decimals: number;
   launchpad?: string;
-  graduatedPool?: string;
   liquidity?: number;
   usdPrice?: number;
   firstPool?: { createdAt: string };

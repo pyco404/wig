@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
-import { createMint, getOrCreateAssociatedTokenAccount, mintTo } from "@solana/spl-token";
+import { createMint, getAccount, getOrCreateAssociatedTokenAccount, mintTo, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { Connection, Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
 import { pda, PROGRAM_ID, variant, type SideName } from "@wig/client";
 import { Chain } from "../src/chain";
@@ -53,6 +53,7 @@ const wigMint = await createMint(connection, admin, admin.publicKey, null, 6);
 const ata = (await getOrCreateAssociatedTokenAccount(connection, admin, wigMint, up1.publicKey)).address;
 await mintTo(connection, admin, wigMint, ata, admin, 400_000n * 1_000_000n); // worth 0.4 SOL below
 await boss.send(await boss.ix.initConfig(admin.publicKey, keeperKey.publicKey, wigMint));
+await boss.send(await boss.ix.initStaking(admin.publicKey, wigMint, TOKEN_PROGRAM_ID));
 
 // Real mainnet mints, so the frontend can show real token details in --keep mode.
 const token = "9BB6NFEcjBCtnNLFko2FqVQBq8HHM13kCyYcdQbgpump";
@@ -72,18 +73,20 @@ const keeper = new Keeper(
   [token, lonely],
 );
 await keeper.postWigPrice();
+const staker = as(up1);
+await staker.send(await staker.ix.stakeWig(up1.publicKey, wigMint, TOKEN_PROGRAM_ID, 400_000n * 1_000_000n));
 await keeper.refreshListing();
 await keeper.createRounds();
 keeper.run().catch((e) => { console.error(e); process.exit(1); });
 
 const round = pda.round(new PublicKey(token), 15, 0);
 const oneSided = pda.round(new PublicKey(lonely), 15, 0);
-const call = async (k: Keypair, r: PublicKey, side: SideName, stake: bigint, risk: number, wig: PublicKey | null = null) => {
+const call = async (k: Keypair, r: PublicKey, side: SideName, stake: bigint, risk: number, staked = false) => {
   const c = as(k);
-  await c.send(await c.ix.placeCall(k.publicKey, r, side, stake, risk, wig));
+  await c.send(await c.ix.placeCall(k.publicKey, r, side, stake, risk, staked));
 };
 await Promise.all([
-  call(up1, round, "up", 1n * SOL, 100, ata),
+  call(up1, round, "up", 1n * SOL, 100, true),
   call(up2, round, "up", 2n * SOL, 50),
   call(down, round, "down", 4n * SOL, 25),
   call(solo, oneSided, "up", 3n * SOL, 100),
@@ -99,18 +102,26 @@ const final = (r: PublicKey) => async () => {
 };
 const [settled, cancelled] = await Promise.all([until("settlement", 60, final(round)), until("cancel", 60, final(oneSided))]);
 assert.equal(variant(settled.status), "upWon");
+// Rolling: the next round opened in the same transaction, so at the very moment this one locked.
+const next = await program.account.round.fetchNullable(pda.round(new PublicKey(token), 15, 1));
+if (next) assert(next.openTs.toNumber() - settled.lockTs.toNumber() <= 4, "next round opened late");
 assert.equal(variant(cancelled.status), "cancelled");
 
-const claim = async (k: Keypair, r: PublicKey) => {
+// The keeper frees boost capacity on its own, before anyone claims.
+const stakeOf = () => program.account.userStake.fetch(pda.stake(up1.publicKey));
+await until("capacity release", 20, async () => (await stakeOf()).capacityUsed.isZero());
+console.log("capacity released by the keeper");
+
+const claim = async (k: Keypair, r: PublicKey, staked = false) => {
   const c = as(k);
-  await c.send(await c.ix.claim(k.publicKey, r));
+  await c.send(await c.ix.claim(k.publicKey, r, staked));
   return BigInt((await program.account.position.fetch(pda.position(r, k.publicKey))).payout.toString());
 };
 assert.deepEqual(
-  await Promise.all([claim(up1, round), claim(up2, round), claim(down, round), claim(solo, oneSided)]),
+  await Promise.all([claim(up1, round, true), claim(up2, round), claim(down, round), claim(solo, oneSided)]),
   [SOL + SOL / 2n, 2n * SOL + SOL / 2n, 3n * SOL, 3n * SOL],
 );
-await assert.rejects(claim(up1, round), /AlreadyClaimed|custom program error/);
+await assert.rejects(claim(up1, round, true), /AlreadyClaimed|custom program error/);
 console.log("payouts correct");
 
 const epochId = settled.boostEpoch!.toNumber();
@@ -119,16 +130,26 @@ const epoch = await until("epoch funding", 75, async () => {
   return e.funded && e;
 });
 const c = as(up1);
-await c.send(await c.ix.claimBoost(up1.publicKey, round, epochId, ata));
+await c.send(await c.ix.claimBoost(up1.publicKey, round, epochId));
 const position = await program.account.position.fetch(pda.position(round, up1.publicKey));
-// $WIG worth 0.4 SOL caps the 1 SOL at risk.
+// Staked $WIG worth 0.4 SOL caps the 1 SOL at risk.
 const expected = (4n * SOL / 10n) * BigInt(epoch.pot.toString()) / BigInt(epoch.totalAtRisk.toString());
 assert.equal(BigInt(position.boostPaid.toString()), expected);
 console.log(`boost correct: ${Number(expected) / 1e9} SOL from a ${Number(epoch.pot) / 1e9} SOL pot`);
+
+// Unstake with the short build's 20s cooldown.
+await c.send(await c.ix.requestUnstake(up1.publicKey, 400_000n * 1_000_000n));
+const withdraw = async () => c.send(await c.ix.withdrawWig(up1.publicKey, wigMint, TOKEN_PROGRAM_ID));
+await assert.rejects(withdraw());
+if (!keep) {
+  await until("withdrawal", 40, withdraw);
+  assert.equal((await getAccount(connection, ata)).amount, 400_000n * 1_000_000n);
+  console.log("unstaked after the cooldown");
+}
 console.log("E2E PASSED");
 
 if (keep) {
   mkdirSync(join(dir, "keys"));
-  writeFileSync(join(dir, "keys", "user.json"), JSON.stringify([...up1.secretKey]));
-  console.log(`Still running on ${RPC}. Funded test wallet: ${join(dir, "keys", "user.json")}`);
+  writeFileSync(join(dir, "keys", "admin.json"), JSON.stringify([...admin.secretKey]));
+  console.log(`Still running on ${RPC}. For the browser test: ADMIN_KEY=${join(dir, "keys", "admin.json")}`);
 } else process.exit(0);

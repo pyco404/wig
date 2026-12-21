@@ -1,5 +1,5 @@
-import { PublicKey } from "@solana/web3.js";
-import { DAY, DURATION_LABELS, pda, WIG_PRICE_SCALE } from "@wig/client";
+import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
+import { DAY, DURATION_LABELS, pda, refundDelay, WIG_PRICE_SCALE } from "@wig/client";
 import type { Chain, RoundRow } from "./chain";
 import type { config as Config } from "./config";
 import type { ReadPrices } from "./feed";
@@ -53,7 +53,7 @@ export class Keeper {
     if (!mints.length) return;
     const { agreed, rejected } = await this.readPrices(mints);
     for (const [mint, price] of agreed) this.store.add(mint, now, price);
-    for (const r of rejected) log(`Sample dropped for ${r.mint.slice(0, 6)}: ${r.prices.map((p) => p ?? "none").join(" vs ")}`);
+    for (const r of rejected) log(`Sample dropped for ${r.mint.slice(0, 6)}: ${`Jupiter ${r.price ?? "none"} vs pool ${r.reference ?? "none"}`}`);
   }
 
   private price(r: RoundRow, at: number): bigint | null {
@@ -63,7 +63,7 @@ export class Keeper {
     if (value === null || toOnChain(value) === 0n) {
       const id = `${r.key}:${at}`;
       if (!this.warned.has(id)) {
-        log(`No reliable TWAP for ${this.name(r)} (${samples.length} samples). It refunds 24h after the deadline.`);
+        log(`No reliable TWAP for ${this.name(r)} (${samples.length} samples). It can be refunded ${refundDelay(r.account.duration.toNumber()) / 3600}h after the deadline.`);
         this.warned.add(id);
       }
       return null;
@@ -79,19 +79,35 @@ export class Keeper {
     for (const r of this.live) await this.advance(r, now);
   }
 
+  /**
+   * Ends a round's calling phase and opens the next round in the same transaction, so a listed token always
+   * has a round taking calls. If that fails, the round is still locked or cancelled on its own, and
+   * createRounds opens the next one.
+   */
+  private async roll(what: string, r: RoundRow, end: TransactionInstruction) {
+    const { chain } = this;
+    const [mint, duration, id] = [r.account.mint, r.account.duration.toNumber(), r.account.id.toNumber() + 1];
+    if (this.listed.includes(mint.toBase58()) && this.cfg.durations.includes(duration)) {
+      const open = await chain.ix.createRound(chain.signer.publicKey, mint, duration, id);
+      if (await this.attempt(`${what}, open #${id}`, () => chain.send(end, open))) return;
+    }
+    await this.attempt(what, () => chain.send(end));
+  }
+
   private async advance(r: RoundRow, now: number) {
     const { chain } = this;
     const me = chain.signer.publicKey;
     const ref = { key: r.key, mint: r.account.mint, duration: r.account.duration.toNumber() };
+    const rolls = "open" in r.account.status;
     switch (nextAction(r.account, now, this.cfg.retentionDays * DAY)) {
       case "cancel":
-        await this.attempt(`cancel ${this.name(r)}`, async () => chain.send(await chain.ix.cancelRound(me, ref)));
+        if (rolls) await this.roll(`cancel ${this.name(r)}`, r, await chain.ix.cancelRound(me, ref));
+        else await this.attempt(`cancel ${this.name(r)}`, async () => chain.send(await chain.ix.cancelRound(me, ref)));
         break;
       case "lock": {
         const price = this.price(r, r.account.lockTs.toNumber());
         if (price !== null)
-          await this.attempt(`lock ${this.name(r)} at ${price}`, async () =>
-            chain.send(await chain.ix.lockRound(me, ref, price)));
+          await this.roll(`lock ${this.name(r)} at ${price}`, r, await chain.ix.lockRound(me, ref, price));
         break;
       }
       case "settle": {
@@ -106,6 +122,20 @@ export class Keeper {
       case "close":
         await this.attempt(`close ${this.name(r)}`, async () =>
           chain.send(await chain.ix.closeRound(me, r.key, r.account.rentPayer)));
+    }
+  }
+
+  /** Frees boost capacity held by positions in finished rounds, so users don't have to claim first. */
+  async releaseCapacity() {
+    const reserving = await this.chain.reservingPositions();
+    if (!reserving.length) return;
+    const finished = await this.chain.finished([...new Set(reserving.map((p) => p.round.toBase58()))]);
+    const due = reserving.filter((p) => finished.has(p.round.toBase58()));
+    const me = this.chain.signer.publicKey;
+    for (let i = 0; i < due.length; i += 5) {
+      const batch = due.slice(i, i + 5);
+      await this.attempt(`release capacity of ${batch.length} positions`, async () =>
+        this.chain.send(...(await Promise.all(batch.map((p) => this.chain.ix.releaseCapacity(me, p.round, p.user))))));
     }
   }
 
@@ -125,7 +155,7 @@ export class Keeper {
     }
     const [tokens, sol] = await Promise.all([topTraded(), usdPrices([WSOL])]);
     const candidates = eligible(tokens, sol.get(WSOL)!, Date.now() / 1000, this.cfg).slice(0, 49).map((t) => t.id);
-    // Only list what both sources can price, or its rounds could never settle.
+    // Only list what passes the price check, or its rounds could never settle.
     const { agreed } = await this.readPrices(candidates);
     this.listed = candidates.filter((m) => agreed.has(m)).slice(0, this.cfg.maxTokens);
     log(`Listed ${this.listed.length} tokens`);
@@ -201,6 +231,7 @@ export class Keeper {
       this.every(sampleSeconds, "rounds", () => this.advanceRounds()),
       this.every(60, "listing", () => this.refreshListing()),
       this.every(sampleSeconds, "create", () => this.createRounds()),
+      this.every(Math.min(30, 3 * sampleSeconds), "release", () => this.releaseCapacity()),
       this.every(30, "epochs", () => this.runEpochs()),
       this.every(60, "wig price", () => this.postWigPrice()),
       this.every(300, "clean up", () => this.cleanUp()),

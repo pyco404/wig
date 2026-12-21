@@ -1,4 +1,4 @@
-// One-time setup after a deploy: creates the on-chain config, and a test $WIG mint if none is given.
+// Setup after a deploy or upgrade. Safe to re-run: creates the stake vault, the on-chain config, and a test $WIG mint if none is given.
 import { Connection, PublicKey } from "@solana/web3.js";
 import { createMint, getOrCreateAssociatedTokenAccount, mintTo } from "@solana/spl-token";
 import { pda } from "@wig/client";
@@ -24,5 +24,12 @@ if (await connection.getAccountInfo(pda.config())) {
   }
   await chain.send(await chain.ix.initConfig(admin.publicKey, keeper, wigMint));
 }
+if (await connection.getAccountInfo(pda.stakeVault())) console.log("Staking already set up.");
+else {
+  const { wigMint } = await chain.config();
+  const { owner } = (await connection.getAccountInfo(wigMint))!;
+  await chain.send(await chain.ix.initStaking(admin.publicKey, wigMint, owner));
+  console.log("Created the $WIG stake vault.");
+}
 const c = await chain.config();
-console.log(`admin ${c.admin}\nkeeper ${c.keeper}\n$WIG mint ${c.wigMint}\nBoostVault (send creator fees here) ${pda.boostVault()}`);
+console.log(`admin ${c.admin}\nkeeper ${c.keeper}\n$WIG mint ${c.wigMint}\nboost cap ${Number(c.maxBoostPerEpoch) / 1e9} SOL per wallet per epoch\nstake vault ${pda.stakeVault()}\nBoostVault (send creator fees here) ${pda.boostVault()}`);
