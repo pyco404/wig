@@ -154,17 +154,21 @@ pub fn claim_boost(ctx: Context<ClaimBoost>) -> Result<()> {
 
 #[derive(Accounts)]
 pub struct SweepBoostSol<'info> {
-    pub admin: Signer<'info>,
-    #[account(seeds = [CONFIG_SEED], bump = config.bump, has_one = admin @ WigError::Unauthorized)]
+    /// The distribution wallet, or the admin.
+    pub signer: Signer<'info>,
+    #[account(
+        seeds = [CONFIG_SEED], bump = config.bump,
+        constraint = [config.admin, config.distributor].contains(signer.key) @ WigError::Unauthorized
+    )]
     pub config: Account<'info, Config>,
     #[account(mut, seeds = [BOOST_VAULT_SEED], bump = boost_vault.bump)]
     pub boost_vault: Account<'info, BoostVault>,
-    /// CHECK: chosen by the admin; normally the distribution wallet.
+    /// CHECK: chosen by the signer; normally the distribution wallet.
     #[account(mut)]
     pub destination: UncheckedAccount<'info>,
 }
 
-/// Rounding dust reaches the boost vault as SOL. This moves it to the distribution wallet to be
+/// Win fees and rounding dust reach the boost vault as SOL. This moves it to the distribution wallet to be
 /// swapped into $WIG. It can't touch the $WIG pot, which lives in another account.
 pub fn sweep_boost_sol(ctx: Context<SweepBoostSol>) -> Result<()> {
     let vault = ctx.accounts.boost_vault.to_account_info();

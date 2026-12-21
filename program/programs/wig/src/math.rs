@@ -36,6 +36,11 @@ pub fn is_allowed_duration(duration: i64) -> bool {
     DURATIONS.contains(&duration) || EXTRA_DURATION == Some(duration)
 }
 
+/// The part of `winnings` that goes to the boost vault, rounded down in the winner's favour.
+pub fn win_fee(winnings: u64, bps: u16) -> Result<u64> {
+    mul_div(winnings, bps as u64, 10_000)
+}
+
 /// Lamport value of a raw $WIG balance. Saturates, because callers only take a minimum of it.
 pub fn wig_value(balance: u64, wig_price: u64, decimals: u8) -> Result<u64> {
     let unit = 10u128
@@ -74,6 +79,15 @@ mod tests {
         assert_eq!(mul_div(10, 1, 3).unwrap(), 3);
         assert!(mul_div(u64::MAX, 2, 1).is_err());
         assert!(mul_div(1, 1, 0).is_err());
+    }
+
+    #[test]
+    fn win_fees() {
+        assert_eq!(win_fee(1_000_000_000, 100).unwrap(), 10_000_000);
+        assert_eq!(win_fee(99, 100).unwrap(), 0);
+        assert_eq!(win_fee(199, 100).unwrap(), 1);
+        assert_eq!(win_fee(1_000, 0).unwrap(), 0);
+        assert_eq!(win_fee(u64::MAX, MAX_WIN_FEE_BPS).unwrap(), 553_402_322_211_286_548);
     }
 
     #[test]

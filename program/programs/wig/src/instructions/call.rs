@@ -119,7 +119,9 @@ pub fn claim(ctx: Context<Claim>) -> Result<()> {
     require!(!position.claimed, WigError::AlreadyClaimed);
 
     let vault = ctx.accounts.vault.to_account_info();
-    let mut dust = 0;
+    // The win fee, plus rounding dust.
+    let mut to_boost = 0;
+    let mut fee = 0;
     let payout = match round.winning_side() {
         None => position.stake,
         Some(winner) if winner == position.side => {
@@ -128,11 +130,14 @@ pub fn claim(ctx: Context<Claim>) -> Result<()> {
             round.winnings_paid = add(round.winnings_paid, winnings)?;
             round.winners_claimed = round.winners_claimed.checked_add(1).ok_or(WigError::MathOverflow)?;
             position.boost_epoch = round.boost_epoch;
+            // Only winnings are charged, never the stake.
+            fee = win_fee(winnings, round.win_fee_bps)?;
+            to_boost = fee;
             // Rounding dust is only known once every winner has been paid.
             if round.winners_claimed == round.count(winner) {
-                dust = sub(pool, round.winnings_paid)?;
+                to_boost = add(to_boost, sub(pool, round.winnings_paid)?)?;
             }
-            add(position.stake, winnings)?
+            add(position.stake, sub(winnings, fee)?)?
         }
         Some(_) => sub(position.stake, position.at_risk)?,
     };
@@ -142,13 +147,13 @@ pub fn claim(ctx: Context<Claim>) -> Result<()> {
     }
     position.claimed = true;
     position.payout = payout;
-    // A loser's at-risk stays in `owed`: it is paid out as winnings and dust.
-    round.owed = sub(round.owed, add(payout, dust)?)?;
+    // A loser's at-risk stays in `owed`: it is paid out as winnings, fees and dust.
+    round.owed = sub(round.owed, add(payout, to_boost)?)?;
     pay_from(&vault, &ctx.accounts.user.to_account_info(), payout)?;
-    if dust > 0 {
-        pay_from(&vault, &ctx.accounts.boost_vault.to_account_info(), dust)?;
+    if to_boost > 0 {
+        pay_from(&vault, &ctx.accounts.boost_vault.to_account_info(), to_boost)?;
     }
-    emit!(Claimed { round: position.round, user: position.user, payout });
+    emit!(Claimed { round: position.round, user: position.user, payout, win_fee: fee });
     Ok(())
 }
 

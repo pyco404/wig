@@ -214,7 +214,7 @@ describe("boost", () => {
     await expect(e.send(winner, ix)).rejects.toThrow("ConstraintTokenOwner");
   });
 
-  it("SOL sent to the vault never counts as pot; only the admin can sweep it", async () => {
+  it("SOL sent to the vault never counts as pot; only the admin and the distribution wallet can sweep it", async () => {
     const { e, winner } = await settled(1 * M);
     await e.send(e.admin, SystemProgram.transfer({ fromPubkey: e.admin.publicKey, toPubkey: pda.boostVault(), lamports: sol(2) }));
     await e.closeAndFund(0);
@@ -222,7 +222,15 @@ describe("boost", () => {
     const wallet = Keypair.generate().publicKey;
     await e.fails("Unauthorized", winner, e.ix.sweepBoostSol(winner.publicKey, winner.publicKey));
     await e.send(e.admin, e.ix.sweepBoostSol(e.admin.publicKey, wallet));
-    expect(e.balance(wallet)).toBe(sol(2));
+    // Plus the 1% of 3 SOL won.
+    expect(e.balance(wallet)).toBe(sol(2.03));
+    const distributor = e.wallet();
+    await e.fails("Unauthorized", distributor, e.ix.sweepBoostSol(distributor.publicKey, distributor.publicKey));
+    await e.fails("Unauthorized", distributor, e.ix.updateConfig(distributor.publicKey, { distributor: distributor.publicKey }));
+    await e.send(e.admin, e.ix.updateConfig(e.admin.publicKey, { distributor: distributor.publicKey }));
+    await e.send(e.admin, SystemProgram.transfer({ fromPubkey: e.admin.publicKey, toPubkey: pda.boostVault(), lamports: sol(1) }));
+    await e.send(distributor, e.ix.sweepBoostSol(distributor.publicKey, wallet));
+    expect(e.balance(wallet)).toBe(sol(3.03));
     await e.fails("NothingToSweep", e.admin, e.ix.sweepBoostSol(e.admin.publicKey, wallet));
   });
 });

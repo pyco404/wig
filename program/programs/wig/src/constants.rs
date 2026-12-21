@@ -36,6 +36,12 @@ pub const RISK_STEP: u8 = 5;
 
 /// Default limit on the value of boost one wallet can receive per epoch: 5 SOL. (Too big a literal for `#[constant]`.)
 pub const DEFAULT_MAX_BOOST_PER_EPOCH: u64 = 5_000_000_000;
+/// Share of a winner's winnings that goes to the boost vault, in basis points: 1%.
+#[constant]
+pub const DEFAULT_WIN_FEE_BPS: u16 = 100;
+/// The admin can't set it above 3%.
+#[constant]
+pub const MAX_WIN_FEE_BPS: u16 = 300;
 /// How long winners can claim boost after an epoch is funded.
 #[constant]
 pub const BOOST_CLAIM_WINDOW: i64 = 7 * DAY;

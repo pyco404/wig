@@ -4,8 +4,12 @@ use anchor_lang::prelude::*;
 #[derive(Accounts)]
 #[instruction(mint: Pubkey, duration: i64)]
 pub struct CreateRound<'info> {
+    /// Approves the token, and pays for the market account, which is never closed.
     #[account(mut)]
     pub keeper: Signer<'info>,
+    /// Pays the round's rent and gets it back when the round closes. The keeper, or the first caller.
+    #[account(mut)]
+    pub payer: Signer<'info>,
     #[account(seeds = [CONFIG_SEED], bump = config.bump, has_one = keeper @ WigError::Unauthorized)]
     pub config: Box<Account<'info, Config>>,
     #[account(
@@ -14,12 +18,12 @@ pub struct CreateRound<'info> {
     )]
     pub market: Box<Account<'info, Market>>,
     #[account(
-        init, payer = keeper, space = 8 + Round::INIT_SPACE,
+        init, payer = payer, space = 8 + Round::INIT_SPACE,
         seeds = [ROUND_SEED, mint.as_ref(), &duration.to_le_bytes(), &market.next_round_id.to_le_bytes()], bump
     )]
     pub round: Box<Account<'info, Round>>,
     #[account(
-        init, payer = keeper, space = 8 + RoundVault::INIT_SPACE,
+        init, payer = payer, space = 8 + RoundVault::INIT_SPACE,
         seeds = [VAULT_SEED, round.key().as_ref()], bump
     )]
     pub vault: Account<'info, RoundVault>,
@@ -46,7 +50,7 @@ pub fn create_round(ctx: Context<CreateRound>, mint: Pubkey, duration: i64) -> R
         mint,
         duration,
         id,
-        rent_payer: ctx.accounts.keeper.key(),
+        rent_payer: ctx.accounts.payer.key(),
         open_ts: now,
         lock_ts,
         end_ts: add_ts(lock_ts, duration)?,
@@ -68,6 +72,7 @@ pub fn create_round(ctx: Context<CreateRound>, mint: Pubkey, duration: i64) -> R
         status: RoundStatus::Open,
         bump: ctx.bumps.round,
         vault_bump: ctx.bumps.vault,
+        win_fee_bps: ctx.accounts.config.win_fee_bps,
     });
     emit!(RoundCreated { round: round_key, mint, duration, id });
     Ok(())

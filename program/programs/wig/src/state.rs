@@ -16,7 +16,11 @@ pub struct Config {
     pub bump: u8,
     /// Most boost one wallet can receive per epoch: its value in lamports when claimed.
     pub max_boost_per_epoch: u64,
-    pub reserved: [u8; 56],
+    /// Taken from winnings and paid to the boost vault. Each round keeps the value it opened with.
+    pub win_fee_bps: u16,
+    /// Swaps the boost vault's SOL to $WIG each epoch. May sweep that SOL, and nothing else.
+    pub distributor: Pubkey,
+    pub reserved: [u8; 22],
 }
 
 /// Where round prices come from. Add a variant per oracle and handle it in `oracle.rs`.
@@ -81,12 +85,15 @@ pub struct Round {
     /// Lamports of user funds still in the vault.
     pub owed: u64,
     pub winners_claimed: u32,
-    /// Sum of winnings paid so far, used to work out rounding dust.
+    /// Sum of winnings so far, before the win fee. Used to work out rounding dust.
     pub winnings_paid: u64,
     /// Boost epoch this round counted toward, once settled.
     pub boost_epoch: Option<u64>,
     pub bump: u8,
     pub vault_bump: u8,
+    /// `Config::win_fee_bps` when the round opened, so the terms can't change after people have called.
+    /// Last, so rounds from before the fee existed read as zero.
+    pub win_fee_bps: u16,
 }
 
 impl Round {
@@ -186,7 +193,7 @@ pub struct BoostClaim {
 }
 
 /// Bookkeeping for the boost pot. The $WIG itself is in the `boost_wig` token account.
-/// Rounding dust from rounds lands here as SOL.
+/// Win fees and rounding dust from rounds land here as SOL.
 #[account]
 #[derive(InitSpace)]
 pub struct BoostVault {

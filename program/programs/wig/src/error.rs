@@ -56,4 +56,6 @@ pub enum WigError {
     ReleaseCapacityFirst,
     #[msg("You've reached the boost limit for this epoch")]
     BoostCapReached,
+    #[msg("The win fee can be at most 3%")]
+    FeeTooHigh,
 }

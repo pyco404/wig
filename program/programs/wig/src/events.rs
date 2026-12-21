@@ -10,7 +10,7 @@ pub struct RoundLocked { pub round: Pubkey, pub start_price: u64 }
 #[event]
 pub struct RoundFinal { pub round: Pubkey, pub status: RoundStatus, pub end_price: u64 }
 #[event]
-pub struct Claimed { pub round: Pubkey, pub user: Pubkey, pub payout: u64 }
+pub struct Claimed { pub round: Pubkey, pub user: Pubkey, pub payout: u64, pub win_fee: u64 }
 /// `pot` is raw $WIG, as is `amount` in BoostClaimed.
 #[event]
 pub struct EpochFunded { pub epoch: u64, pub pot: u64 }

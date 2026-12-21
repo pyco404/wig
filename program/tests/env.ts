@@ -114,12 +114,16 @@ export class Env {
   advance = (s: number) => this.setTime(this.now() + s);
   balance = (k: PublicKey): bigint => this.svm.getBalance(addr(k)) ?? 0n;
 
-  async send(signer: Keypair, ...ixs: (TransactionInstruction | Promise<TransactionInstruction>)[]) {
+  send(signer: Keypair, ...ixs: (TransactionInstruction | Promise<TransactionInstruction>)[]) {
+    return this.sendAs([signer], ...ixs);
+  }
+  /** The first signer pays the network fee. */
+  async sendAs(signers: Keypair[], ...ixs: (TransactionInstruction | Promise<TransactionInstruction>)[]) {
     this.svm.expireBlockhash();
     const tx = new Transaction().add(...(await Promise.all(ixs)));
     tx.recentBlockhash = this.svm.latestBlockhash();
-    tx.feePayer = signer.publicKey;
-    tx.sign(signer);
+    tx.feePayer = signers[0].publicKey;
+    tx.sign(...signers);
     const res = this.svm.sendTransaction(getTransactionDecoder().decode(tx.serialize()));
     if (res instanceof FailedTransactionMetadata) {
       throw new Error(`${res.err()}\n${res.meta().logs().join("\n")}`);
@@ -141,6 +145,7 @@ export class Env {
     this.decode<anchor.IdlAccounts<Wig>["position"]>("position", pda.position(r, u.publicKey));
   epoch = (id: number) =>
     this.decode<anchor.IdlAccounts<Wig>["boostEpoch"]>("boostEpoch", pda.epoch(id));
+  config = () => this.decode<anchor.IdlAccounts<Wig>["config"]>("config", pda.config());
   boostVault = () =>
     this.decode<anchor.IdlAccounts<Wig>["boostVault"]>("boostVault", pda.boostVault());
   exists = (k: PublicKey) => this.read(k) !== null;

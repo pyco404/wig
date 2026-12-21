@@ -134,11 +134,12 @@ export function instructions(program: WigProgram) {
       }).instruction(),
     updateConfig: (
       admin: PublicKey,
-      to: { admin?: PublicKey; keeper?: PublicKey; minRisk?: number; maxRisk?: number; maxBoostPerEpoch?: bigint },
+      to: { admin?: PublicKey; keeper?: PublicKey; minRisk?: number; maxRisk?: number; maxBoostPerEpoch?: bigint; winFeeBps?: number; distributor?: PublicKey },
     ) =>
       m.updateConfig(
         to.admin ?? null, to.keeper ?? null, to.minRisk ?? null, to.maxRisk ?? null,
         to.maxBoostPerEpoch === undefined ? null : lamports(to.maxBoostPerEpoch),
+        to.winFeeBps ?? null, to.distributor ?? null,
       )
         .accountsStrict({ admin, config }).instruction(),
     initBoost: (admin: PublicKey, wigMint: PublicKey, tokenProgram: PublicKey) =>
@@ -158,10 +159,11 @@ export function instructions(program: WigProgram) {
       }).instruction(),
     setWigPrice: (keeper: PublicKey, price: bigint) =>
       m.setWigPrice(lamports(price)).accountsStrict({ keeper, config }).instruction(),
-    createRound: (keeper: PublicKey, mint: PublicKey, duration: number, id: number | bigint) => {
+    /** `payer` puts up the round's rent and gets it back when the round closes. Both must sign. */
+    createRound: (keeper: PublicKey, mint: PublicKey, duration: number, id: number | bigint, payer = keeper) => {
       const round = pda.round(mint, duration, id);
       return m.createRound(mint, new BN(duration)).accountsStrict({
-        keeper, config, market: pda.market(mint, duration), round, vault: pda.vault(round), systemProgram: system,
+        keeper, payer, config, market: pda.market(mint, duration), round, vault: pda.vault(round), systemProgram: system,
       }).instruction();
     },
     placeCall: (
@@ -205,8 +207,9 @@ export function instructions(program: WigProgram) {
         holding: pda.holding(user), boostClaim: pda.boostClaim(epochId, user), wigMint,
         boostWig: pda.boostWig(), userWig: wigAta(wigMint, user, tokenProgram), tokenProgram, systemProgram: system,
       }).instruction(),
-    sweepBoostSol: (admin: PublicKey, destination: PublicKey) =>
-      m.sweepBoostSol().accountsStrict({ admin, config, boostVault, destination }).instruction(),
+    /** `signer`: the distribution wallet, or the admin. */
+    sweepBoostSol: (signer: PublicKey, destination: PublicKey) =>
+      m.sweepBoostSol().accountsStrict({ signer, config, boostVault, destination }).instruction(),
     expireEpoch: (signer: PublicKey, id: number) =>
       m.expireEpoch().accountsStrict({ signer, boostVault, epoch: pda.epoch(id) }).instruction(),
   } satisfies Record<string, (...args: never[]) => Promise<TransactionInstruction>>;
@@ -217,6 +220,9 @@ export function estimateWin(atRisk: bigint, mySide: bigint, otherSide: bigint): 
   const total = mySide + atRisk;
   return total === 0n ? 0n : (atRisk * otherSide) / total;
 }
+
+/** The part of some winnings that goes to the boost vault, rounded the way the program does. */
+export const winFee = (winnings: bigint, bps: number): bigint => (winnings * BigInt(bps)) / 10_000n;
 
 /** Lamport value of a raw $WIG amount, rounded the way the program does. */
 export const wigValue = (raw: bigint, wigPrice: bigint, decimals: number): bigint =>

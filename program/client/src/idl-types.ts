@@ -666,11 +666,22 @@ export type Wig = {
       "accounts": [
         {
           "name": "keeper",
+          "docs": [
+            "Approves the token, and pays for the market account, which is never closed."
+          ],
           "writable": true,
           "signer": true,
           "relations": [
             "config"
           ]
+        },
+        {
+          "name": "payer",
+          "docs": [
+            "Pays the round's rent and gets it back when the round closes. The keeper, or the first caller."
+          ],
+          "writable": true,
+          "signer": true
         },
         {
           "name": "config",
@@ -1674,11 +1685,11 @@ export type Wig = {
       ],
       "accounts": [
         {
-          "name": "admin",
-          "signer": true,
-          "relations": [
-            "config"
-          ]
+          "name": "signer",
+          "docs": [
+            "The distribution wallet, or the admin."
+          ],
+          "signer": true
         },
         {
           "name": "config",
@@ -1798,6 +1809,18 @@ export type Wig = {
           "name": "maxBoostPerEpoch",
           "type": {
             "option": "u64"
+          }
+        },
+        {
+          "name": "winFeeBps",
+          "type": {
+            "option": "u16"
+          }
+        },
+        {
+          "name": "distributor",
+          "type": {
+            "option": "pubkey"
           }
         }
       ]
@@ -2150,6 +2173,11 @@ export type Wig = {
       "code": 6026,
       "name": "boostCapReached",
       "msg": "You've reached the boost limit for this epoch"
+    },
+    {
+      "code": 6027,
+      "name": "feeTooHigh",
+      "msg": "The win fee can be at most 3%"
     }
   ],
   "types": [
@@ -2279,7 +2307,7 @@ export type Wig = {
       "name": "boostVault",
       "docs": [
         "Bookkeeping for the boost pot. The $WIG itself is in the `boost_wig` token account.",
-        "Rounding dust from rounds lands here as SOL."
+        "Win fees and rounding dust from rounds land here as SOL."
       ],
       "type": {
         "kind": "struct",
@@ -2350,6 +2378,10 @@ export type Wig = {
           {
             "name": "payout",
             "type": "u64"
+          },
+          {
+            "name": "winFee",
+            "type": "u64"
           }
         ]
       }
@@ -2414,11 +2446,25 @@ export type Wig = {
             "type": "u64"
           },
           {
+            "name": "winFeeBps",
+            "docs": [
+              "Taken from winnings and paid to the boost vault. Each round keeps the value it opened with."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "distributor",
+            "docs": [
+              "Swaps the boost vault's SOL to $WIG each epoch. May sweep that SOL, and nothing else."
+            ],
+            "type": "pubkey"
+          },
+          {
             "name": "reserved",
             "type": {
               "array": [
                 "u8",
-                56
+                22
               ]
             }
           }
@@ -2715,7 +2761,7 @@ export type Wig = {
           {
             "name": "winningsPaid",
             "docs": [
-              "Sum of winnings paid so far, used to work out rounding dust."
+              "Sum of winnings so far, before the win fee. Used to work out rounding dust."
             ],
             "type": "u64"
           },
@@ -2735,6 +2781,14 @@ export type Wig = {
           {
             "name": "vaultBump",
             "type": "u8"
+          },
+          {
+            "name": "winFeeBps",
+            "docs": [
+              "`Config::win_fee_bps` when the round opened, so the terms can't change after people have called.",
+              "Last, so rounds from before the fee existed read as zero."
+            ],
+            "type": "u16"
           }
         ]
       }
@@ -2884,6 +2938,14 @@ export type Wig = {
       "value": "[99, 111, 110, 102, 105, 103]"
     },
     {
+      "name": "defaultWinFeeBps",
+      "docs": [
+        "Share of a winner's winnings that goes to the boost vault, in basis points: 1%."
+      ],
+      "type": "u16",
+      "value": "100"
+    },
+    {
       "name": "epochSeed",
       "type": "bytes",
       "value": "[101, 112, 111, 99, 104]"
@@ -2897,6 +2959,14 @@ export type Wig = {
       "name": "marketSeed",
       "type": "bytes",
       "value": "[109, 97, 114, 107, 101, 116]"
+    },
+    {
+      "name": "maxWinFeeBps",
+      "docs": [
+        "The admin can't set it above 3%."
+      ],
+      "type": "u16",
+      "value": "300"
     },
     {
       "name": "positionSeed",

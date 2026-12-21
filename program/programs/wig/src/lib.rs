@@ -27,8 +27,19 @@ pub mod wig {
         min_risk: Option<u8>,
         max_risk: Option<u8>,
         max_boost_per_epoch: Option<u64>,
+        win_fee_bps: Option<u16>,
+        distributor: Option<Pubkey>,
     ) -> Result<()> {
-        instructions::update_config(ctx, new_admin, new_keeper, min_risk, max_risk, max_boost_per_epoch)
+        instructions::update_config(
+            ctx,
+            new_admin,
+            new_keeper,
+            min_risk,
+            max_risk,
+            max_boost_per_epoch,
+            win_fee_bps,
+            distributor,
+        )
     }
     pub fn init_boost(ctx: Context<InitBoost>) -> Result<()> {
         instructions::init_boost(ctx)
