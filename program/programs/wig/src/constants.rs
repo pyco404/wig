@@ -14,6 +14,12 @@ pub const POSITION_SEED: &[u8] = b"position";
 pub const BOOST_VAULT_SEED: &[u8] = b"boost_vault";
 #[constant]
 pub const EPOCH_SEED: &[u8] = b"epoch";
+#[constant]
+pub const STAKE_SEED: &[u8] = b"stake";
+#[constant]
+pub const STAKE_VAULT_SEED: &[u8] = b"stake_vault";
+#[constant]
+pub const BOOST_CLAIM_SEED: &[u8] = b"boost_claim";
 
 /// Token prices are USD scaled by 1e12. (Too big a literal for `#[constant]`.)
 pub const PRICE_SCALE: u64 = 1_000_000_000_000;
@@ -28,9 +34,8 @@ pub const DAY: i64 = 86_400;
 pub const DURATIONS: [i64; 5] = [HOUR, 4 * HOUR, DAY, 7 * DAY, 30 * DAY];
 pub const RISK_STEP: u8 = 5;
 
-/// A round not locked or settled this long after it was due can be cancelled by anyone.
-#[constant]
-pub const KEEPER_GRACE: i64 = DAY;
+/// Default limit on the boost one wallet can receive per epoch: 5 SOL. (Too big a literal for `#[constant]`.)
+pub const DEFAULT_MAX_BOOST_PER_EPOCH: u64 = 5_000_000_000;
 /// How long winners can claim boost after an epoch is funded.
 #[constant]
 pub const BOOST_CLAIM_WINDOW: i64 = 7 * DAY;
@@ -39,12 +44,14 @@ pub const BOOST_CLAIM_WINDOW: i64 = 7 * DAY;
 mod timing {
     pub const MIN_OPEN: i64 = 15 * 60;
     pub const EPOCH_LENGTH: i64 = super::DAY;
+    pub const UNSTAKE_COOLDOWN: i64 = 7 * super::DAY;
     pub const EXTRA_DURATION: Option<i64> = None;
 }
 #[cfg(feature = "short-rounds")]
 mod timing {
     pub const MIN_OPEN: i64 = 12;
     pub const EPOCH_LENGTH: i64 = 45;
+    pub const UNSTAKE_COOLDOWN: i64 = 20;
     pub const EXTRA_DURATION: Option<i64> = Some(15);
 }
 pub use timing::*;

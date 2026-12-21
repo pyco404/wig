@@ -44,6 +44,20 @@ pub enum WigError {
     PayoutsOutstanding,
     #[msg("Vault balance is too low")]
     InsufficientVault,
-    #[msg("Token account does not hold the user's $WIG")]
-    InvalidWigAccount,
+    #[msg("You don't have that much $WIG staked")]
+    NotEnoughStaked,
+    #[msg("Your open calls are using this $WIG. Wait for them to settle, or unstake less")]
+    CapacityInUse,
+    #[msg("Nothing is waiting to be withdrawn")]
+    NothingToWithdraw,
+    #[msg("The 7 day unstaking cooldown isn't over yet")]
+    CooldownActive,
+    #[msg("Pass the user's stake account")]
+    MissingStake,
+    #[msg("Boost capacity was already released")]
+    AlreadyReleased,
+    #[msg("Release the position's boost capacity first")]
+    ReleaseCapacityFirst,
+    #[msg("You've reached the boost limit for this epoch")]
+    BoostCapReached,
 }

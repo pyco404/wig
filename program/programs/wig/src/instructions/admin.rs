@@ -46,7 +46,8 @@ pub fn init_config(ctx: Context<InitConfig>, keeper: Pubkey, min_risk: u8, max_r
         max_risk,
         price_source: PriceSource::Keeper,
         bump: ctx.bumps.config,
-        reserved: [0; 64],
+        max_boost_per_epoch: DEFAULT_MAX_BOOST_PER_EPOCH,
+        reserved: [0; 56],
     });
     ctx.accounts.boost_vault.set_inner(BoostVault { current_epoch: 0, reserved: 0, bump: ctx.bumps.boost_vault });
     ctx.accounts.epoch.open(0, now, ctx.bumps.epoch)
@@ -69,19 +70,21 @@ pub struct UpdateConfig<'info> {
     pub config: Account<'info, Config>,
 }
 
-/// Lets the admin rotate keys or change the risk limits. Affects future calls only.
+/// Lets the admin rotate keys or change limits. Risk limits only affect future calls.
 pub fn update_config(
     ctx: Context<UpdateConfig>,
     new_admin: Option<Pubkey>,
     new_keeper: Option<Pubkey>,
     min_risk: Option<u8>,
     max_risk: Option<u8>,
+    max_boost_per_epoch: Option<u64>,
 ) -> Result<()> {
     let c = &mut ctx.accounts.config;
     c.admin = new_admin.unwrap_or(c.admin);
     c.keeper = new_keeper.unwrap_or(c.keeper);
     c.min_risk = min_risk.unwrap_or(c.min_risk);
     c.max_risk = max_risk.unwrap_or(c.max_risk);
+    c.max_boost_per_epoch = max_boost_per_epoch.unwrap_or(c.max_boost_per_epoch);
     check_risk_limits(c.min_risk, c.max_risk)
 }
 

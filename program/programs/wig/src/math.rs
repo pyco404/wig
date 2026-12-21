@@ -27,6 +27,11 @@ pub fn open_window(duration: i64) -> i64 {
     MIN_OPEN.max(duration / 4)
 }
 
+/// How long after a missed lock or settle anyone can refund the round: max(1h, duration).
+pub fn refund_delay(duration: i64) -> i64 {
+    HOUR.max(duration)
+}
+
 pub fn is_allowed_duration(duration: i64) -> bool {
     DURATIONS.contains(&duration) || EXTRA_DURATION == Some(duration)
 }
@@ -54,6 +59,13 @@ mod tests {
         assert_eq!(open_window(4 * HOUR), HOUR);
         assert_eq!(open_window(DAY), 6 * HOUR);
         assert_eq!(open_window(30 * DAY), 648_000);
+    }
+
+    #[test]
+    fn refund_delays() {
+        assert_eq!(refund_delay(15), HOUR);
+        assert_eq!(refund_delay(HOUR), HOUR);
+        assert_eq!(refund_delay(30 * DAY), 30 * DAY);
     }
 
     #[test]

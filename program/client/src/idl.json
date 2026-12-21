@@ -137,6 +137,32 @@
               }
             ]
           }
+        },
+        {
+          "name": "user_stake",
+          "docs": [
+            "Needed only while the position still reserves boost capacity."
+          ],
+          "writable": true,
+          "optional": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  116,
+                  97,
+                  107,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "user"
+              }
+            ]
+          }
         }
       ],
       "args": []
@@ -232,8 +258,62 @@
           }
         },
         {
-          "name": "wig_account",
-          "optional": true
+          "name": "user_stake",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  116,
+                  97,
+                  107,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "user"
+              }
+            ]
+          }
+        },
+        {
+          "name": "boost_claim",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  111,
+                  111,
+                  115,
+                  116,
+                  95,
+                  99,
+                  108,
+                  97,
+                  105,
+                  109
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "epoch.id",
+                "account": "BoostEpoch"
+              },
+              {
+                "kind": "account",
+                "path": "user"
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
         }
       ],
       "args": []
@@ -875,6 +955,86 @@
       ]
     },
     {
+      "name": "init_staking",
+      "discriminator": [
+        42,
+        18,
+        242,
+        224,
+        66,
+        32,
+        122,
+        8
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "wig_mint",
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "stake_vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  116,
+                  97,
+                  107,
+                  101,
+                  95,
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "token_program"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "lock_round",
       "discriminator": [
         68,
@@ -1045,8 +1205,30 @@
           }
         },
         {
-          "name": "wig_account",
-          "optional": true
+          "name": "user_stake",
+          "docs": [
+            "Leave out to call without boost."
+          ],
+          "writable": true,
+          "optional": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  116,
+                  97,
+                  107,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "user"
+              }
+            ]
+          }
         },
         {
           "name": "system_program",
@@ -1069,6 +1251,121 @@
         {
           "name": "risk",
           "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "release_capacity",
+      "discriminator": [
+        26,
+        222,
+        230,
+        255,
+        18,
+        21,
+        204,
+        130
+      ],
+      "accounts": [
+        {
+          "name": "signer",
+          "signer": true
+        },
+        {
+          "name": "position",
+          "writable": true
+        },
+        {
+          "name": "round"
+        },
+        {
+          "name": "user_stake",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  116,
+                  97,
+                  107,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "position.user",
+                "account": "Position"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "request_unstake",
+      "discriminator": [
+        44,
+        154,
+        110,
+        253,
+        160,
+        202,
+        54,
+        34
+      ],
+      "accounts": [
+        {
+          "name": "user",
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "user_stake",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  116,
+                  97,
+                  107,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "user"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
         }
       ]
     },
@@ -1216,6 +1513,113 @@
       ]
     },
     {
+      "name": "stake_wig",
+      "discriminator": [
+        187,
+        239,
+        0,
+        166,
+        180,
+        72,
+        203,
+        158
+      ],
+      "accounts": [
+        {
+          "name": "user",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "user_stake",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  116,
+                  97,
+                  107,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "user"
+              }
+            ]
+          }
+        },
+        {
+          "name": "wig_mint",
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "user_wig",
+          "writable": true
+        },
+        {
+          "name": "stake_vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  116,
+                  97,
+                  107,
+                  101,
+                  95,
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "token_program"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
       "name": "update_config",
       "discriminator": [
         29,
@@ -1279,11 +1683,127 @@
           "type": {
             "option": "u8"
           }
+        },
+        {
+          "name": "max_boost_per_epoch",
+          "type": {
+            "option": "u64"
+          }
         }
       ]
+    },
+    {
+      "name": "withdraw_wig",
+      "discriminator": [
+        191,
+        21,
+        20,
+        107,
+        82,
+        42,
+        245,
+        221
+      ],
+      "accounts": [
+        {
+          "name": "user",
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "user_stake",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  116,
+                  97,
+                  107,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "user"
+              }
+            ]
+          }
+        },
+        {
+          "name": "wig_mint",
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "user_wig",
+          "writable": true
+        },
+        {
+          "name": "stake_vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  116,
+                  97,
+                  107,
+                  101,
+                  95,
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "token_program"
+        }
+      ],
+      "args": []
     }
   ],
   "accounts": [
+    {
+      "name": "BoostClaim",
+      "discriminator": [
+        89,
+        154,
+        64,
+        173,
+        31,
+        38,
+        147,
+        27
+      ]
+    },
     {
       "name": "BoostEpoch",
       "discriminator": [
@@ -1373,6 +1893,19 @@
         123,
         199,
         119
+      ]
+    },
+    {
+      "name": "UserStake",
+      "discriminator": [
+        102,
+        53,
+        163,
+        107,
+        9,
+        138,
+        87,
+        153
       ]
     }
   ],
@@ -1466,6 +1999,45 @@
         76,
         207,
         7
+      ]
+    },
+    {
+      "name": "UnstakeRequested",
+      "discriminator": [
+        21,
+        253,
+        177,
+        85,
+        129,
+        206,
+        42,
+        152
+      ]
+    },
+    {
+      "name": "WigStaked",
+      "discriminator": [
+        101,
+        117,
+        69,
+        2,
+        105,
+        25,
+        219,
+        24
+      ]
+    },
+    {
+      "name": "WigWithdrawn",
+      "discriminator": [
+        195,
+        191,
+        57,
+        141,
+        240,
+        93,
+        39,
+        172
       ]
     }
   ],
@@ -1577,11 +2149,73 @@
     },
     {
       "code": 6021,
-      "name": "InvalidWigAccount",
-      "msg": "Token account does not hold the user's $WIG"
+      "name": "NotEnoughStaked",
+      "msg": "You don't have that much $WIG staked"
+    },
+    {
+      "code": 6022,
+      "name": "CapacityInUse",
+      "msg": "Your open calls are using this $WIG. Wait for them to settle, or unstake less"
+    },
+    {
+      "code": 6023,
+      "name": "NothingToWithdraw",
+      "msg": "Nothing is waiting to be withdrawn"
+    },
+    {
+      "code": 6024,
+      "name": "CooldownActive",
+      "msg": "The 7 day unstaking cooldown isn't over yet"
+    },
+    {
+      "code": 6025,
+      "name": "MissingStake",
+      "msg": "Pass the user's stake account"
+    },
+    {
+      "code": 6026,
+      "name": "AlreadyReleased",
+      "msg": "Boost capacity was already released"
+    },
+    {
+      "code": 6027,
+      "name": "ReleaseCapacityFirst",
+      "msg": "Release the position's boost capacity first"
+    },
+    {
+      "code": 6028,
+      "name": "BoostCapReached",
+      "msg": "You've reached the boost limit for this epoch"
     }
   ],
   "types": [
+    {
+      "name": "BoostClaim",
+      "docs": [
+        "Boost one wallet has received from one epoch."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "user",
+            "type": "pubkey"
+          },
+          {
+            "name": "epoch",
+            "type": "u64"
+          },
+          {
+            "name": "claimed",
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
     {
       "name": "BoostClaimed",
       "type": {
@@ -1802,11 +2436,18 @@
             "type": "u8"
           },
           {
+            "name": "max_boost_per_epoch",
+            "docs": [
+              "Most boost one wallet can receive per epoch, in lamports."
+            ],
+            "type": "u64"
+          },
+          {
             "name": "reserved",
             "type": {
               "array": [
                 "u8",
-                64
+                56
               ]
             }
           }
@@ -1876,6 +2517,13 @@
             "type": "pubkey"
           },
           {
+            "name": "capacity_released",
+            "docs": [
+              "True once this position no longer reserves staked $WIG. At a fixed offset for filtering."
+            ],
+            "type": "bool"
+          },
+          {
             "name": "stake",
             "type": "u64"
           },
@@ -1886,7 +2534,7 @@
           {
             "name": "eligible_at_risk",
             "docs": [
-              "min(at_risk, $WIG value) when the call was placed."
+              "min(at_risk, unused staked $WIG value) when the call was placed."
             ],
             "type": "u64"
           },
@@ -2194,9 +2842,110 @@
           }
         ]
       }
+    },
+    {
+      "name": "UnstakeRequested",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "user",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "unlock_ts",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "UserStake",
+      "docs": [
+        "One wallet's staked $WIG."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "user",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "docs": [
+              "Raw $WIG that counts toward boost."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "pending",
+            "docs": [
+              "Raw $WIG in cooldown. Counts toward nothing."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "unlock_ts",
+            "type": "i64"
+          },
+          {
+            "name": "capacity_used",
+            "docs": [
+              "Lamports of eligible at-risk reserved by open positions."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "WigStaked",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "user",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "WigWithdrawn",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "user",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          }
+        ]
+      }
     }
   ],
   "constants": [
+    {
+      "name": "BOOST_CLAIM_SEED",
+      "type": "bytes",
+      "value": "[98, 111, 111, 115, 116, 95, 99, 108, 97, 105, 109]"
+    },
     {
       "name": "BOOST_CLAIM_WINDOW",
       "docs": [
@@ -2221,14 +2970,6 @@
       "value": "[101, 112, 111, 99, 104]"
     },
     {
-      "name": "KEEPER_GRACE",
-      "docs": [
-        "A round not locked or settled this long after it was due can be cancelled by anyone."
-      ],
-      "type": "i64",
-      "value": "86400"
-    },
-    {
       "name": "MARKET_SEED",
       "type": "bytes",
       "value": "[109, 97, 114, 107, 101, 116]"
@@ -2242,6 +2983,16 @@
       "name": "ROUND_SEED",
       "type": "bytes",
       "value": "[114, 111, 117, 110, 100]"
+    },
+    {
+      "name": "STAKE_SEED",
+      "type": "bytes",
+      "value": "[115, 116, 97, 107, 101]"
+    },
+    {
+      "name": "STAKE_VAULT_SEED",
+      "type": "bytes",
+      "value": "[115, 116, 97, 107, 101, 95, 118, 97, 117, 108, 116]"
     },
     {
       "name": "VAULT_SEED",

@@ -14,4 +14,10 @@ pub struct Claimed { pub round: Pubkey, pub user: Pubkey, pub payout: u64 }
 #[event]
 pub struct EpochFunded { pub epoch: u64, pub pot: u64 }
 #[event]
+pub struct WigStaked { pub user: Pubkey, pub amount: u64 }
+#[event]
+pub struct UnstakeRequested { pub user: Pubkey, pub amount: u64, pub unlock_ts: i64 }
+#[event]
+pub struct WigWithdrawn { pub user: Pubkey, pub amount: u64 }
+#[event]
 pub struct BoostClaimed { pub epoch: u64, pub user: Pubkey, pub amount: u64 }

@@ -1,7 +1,6 @@
-use super::call::{pay_from, user_wig_value};
+use super::call::pay_from;
 use crate::{constants::*, error::WigError, events::*, math::*, state::*};
 use anchor_lang::prelude::*;
-use anchor_spl::token_interface::TokenAccount;
 
 #[derive(Accounts)]
 pub struct CloseEpoch<'info> {
@@ -79,7 +78,14 @@ pub struct ClaimBoost<'info> {
     pub boost_vault: Account<'info, BoostVault>,
     #[account(mut, seeds = [EPOCH_SEED, &epoch.id.to_le_bytes()], bump = epoch.bump)]
     pub epoch: Account<'info, BoostEpoch>,
-    pub wig_account: Option<InterfaceAccount<'info, TokenAccount>>,
+    #[account(seeds = [STAKE_SEED, user.key().as_ref()], bump = user_stake.bump)]
+    pub user_stake: Account<'info, UserStake>,
+    #[account(
+        init_if_needed, payer = user, space = 8 + BoostClaim::INIT_SPACE,
+        seeds = [BOOST_CLAIM_SEED, &epoch.id.to_le_bytes(), user.key().as_ref()], bump
+    )]
+    pub boost_claim: Account<'info, BoostClaim>,
+    pub system_program: Program<'info, System>,
 }
 
 pub fn claim_boost(ctx: Context<ClaimBoost>) -> Result<()> {
@@ -92,11 +98,21 @@ pub fn claim_boost(ctx: Context<ClaimBoost>) -> Result<()> {
     require!(epoch.funded, WigError::WrongEpochState);
     require!(now <= epoch.claim_deadline && !epoch.expired, WigError::BoostExpired);
 
-    let wig = user_wig_value(&ctx.accounts.config, &position.user, ctx.accounts.wig_account.as_ref())?;
-    let eligible = position.eligible_at_risk.min(wig);
-    let amount = mul_div(eligible, epoch.pot, epoch.total_at_risk)?;
-    // Failing keeps the claim alive, so the user can top up $WIG and retry before the deadline.
-    require!(amount > 0, WigError::NoBoost);
+    let staked = ctx.accounts.user_stake.value(&ctx.accounts.config)?;
+    let share = mul_div(position.eligible_at_risk.min(staked), epoch.pot, epoch.total_at_risk)?;
+    // Failing keeps the claim alive, so the user can stake more $WIG and retry before the deadline.
+    require!(share > 0, WigError::NoBoost);
+
+    // init_if_needed is safe here: `claimed` only grows, and the account is never closed.
+    let tally = &mut ctx.accounts.boost_claim;
+    let room = ctx.accounts.config.max_boost_per_epoch.saturating_sub(tally.claimed);
+    require!(room > 0, WigError::BoostCapReached);
+    // Anything over the cap stays in the vault and rolls over when the epoch expires.
+    let amount = share.min(room);
+    tally.user = position.user;
+    tally.epoch = epoch.id;
+    tally.claimed = add(tally.claimed, amount)?;
+    tally.bump = ctx.bumps.boost_claim;
 
     epoch.claimed = add(epoch.claimed, amount)?;
     require!(epoch.claimed <= epoch.reserved, WigError::InsufficientVault);

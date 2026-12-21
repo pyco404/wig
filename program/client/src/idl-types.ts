@@ -143,6 +143,32 @@ export type Wig = {
               }
             ]
           }
+        },
+        {
+          "name": "userStake",
+          "docs": [
+            "Needed only while the position still reserves boost capacity."
+          ],
+          "writable": true,
+          "optional": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  116,
+                  97,
+                  107,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "user"
+              }
+            ]
+          }
         }
       ],
       "args": []
@@ -238,8 +264,62 @@ export type Wig = {
           }
         },
         {
-          "name": "wigAccount",
-          "optional": true
+          "name": "userStake",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  116,
+                  97,
+                  107,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "user"
+              }
+            ]
+          }
+        },
+        {
+          "name": "boostClaim",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  111,
+                  111,
+                  115,
+                  116,
+                  95,
+                  99,
+                  108,
+                  97,
+                  105,
+                  109
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "epoch.id",
+                "account": "boostEpoch"
+              },
+              {
+                "kind": "account",
+                "path": "user"
+              }
+            ]
+          }
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
         }
       ],
       "args": []
@@ -881,6 +961,86 @@ export type Wig = {
       ]
     },
     {
+      "name": "initStaking",
+      "discriminator": [
+        42,
+        18,
+        242,
+        224,
+        66,
+        32,
+        122,
+        8
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "wigMint",
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "stakeVault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  116,
+                  97,
+                  107,
+                  101,
+                  95,
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "tokenProgram"
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "lockRound",
       "discriminator": [
         68,
@@ -1051,8 +1211,30 @@ export type Wig = {
           }
         },
         {
-          "name": "wigAccount",
-          "optional": true
+          "name": "userStake",
+          "docs": [
+            "Leave out to call without boost."
+          ],
+          "writable": true,
+          "optional": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  116,
+                  97,
+                  107,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "user"
+              }
+            ]
+          }
         },
         {
           "name": "systemProgram",
@@ -1075,6 +1257,121 @@ export type Wig = {
         {
           "name": "risk",
           "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "releaseCapacity",
+      "discriminator": [
+        26,
+        222,
+        230,
+        255,
+        18,
+        21,
+        204,
+        130
+      ],
+      "accounts": [
+        {
+          "name": "signer",
+          "signer": true
+        },
+        {
+          "name": "position",
+          "writable": true
+        },
+        {
+          "name": "round"
+        },
+        {
+          "name": "userStake",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  116,
+                  97,
+                  107,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "position.user",
+                "account": "position"
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "requestUnstake",
+      "discriminator": [
+        44,
+        154,
+        110,
+        253,
+        160,
+        202,
+        54,
+        34
+      ],
+      "accounts": [
+        {
+          "name": "user",
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "userStake",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  116,
+                  97,
+                  107,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "user"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
         }
       ]
     },
@@ -1222,6 +1519,113 @@ export type Wig = {
       ]
     },
     {
+      "name": "stakeWig",
+      "discriminator": [
+        187,
+        239,
+        0,
+        166,
+        180,
+        72,
+        203,
+        158
+      ],
+      "accounts": [
+        {
+          "name": "user",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "userStake",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  116,
+                  97,
+                  107,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "user"
+              }
+            ]
+          }
+        },
+        {
+          "name": "wigMint",
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "userWig",
+          "writable": true
+        },
+        {
+          "name": "stakeVault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  116,
+                  97,
+                  107,
+                  101,
+                  95,
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "tokenProgram"
+        },
+        {
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
       "name": "updateConfig",
       "discriminator": [
         29,
@@ -1285,11 +1689,127 @@ export type Wig = {
           "type": {
             "option": "u8"
           }
+        },
+        {
+          "name": "maxBoostPerEpoch",
+          "type": {
+            "option": "u64"
+          }
         }
       ]
+    },
+    {
+      "name": "withdrawWig",
+      "discriminator": [
+        191,
+        21,
+        20,
+        107,
+        82,
+        42,
+        245,
+        221
+      ],
+      "accounts": [
+        {
+          "name": "user",
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "userStake",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  116,
+                  97,
+                  107,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "user"
+              }
+            ]
+          }
+        },
+        {
+          "name": "wigMint",
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "userWig",
+          "writable": true
+        },
+        {
+          "name": "stakeVault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  116,
+                  97,
+                  107,
+                  101,
+                  95,
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "tokenProgram"
+        }
+      ],
+      "args": []
     }
   ],
   "accounts": [
+    {
+      "name": "boostClaim",
+      "discriminator": [
+        89,
+        154,
+        64,
+        173,
+        31,
+        38,
+        147,
+        27
+      ]
+    },
     {
       "name": "boostEpoch",
       "discriminator": [
@@ -1379,6 +1899,19 @@ export type Wig = {
         123,
         199,
         119
+      ]
+    },
+    {
+      "name": "userStake",
+      "discriminator": [
+        102,
+        53,
+        163,
+        107,
+        9,
+        138,
+        87,
+        153
       ]
     }
   ],
@@ -1472,6 +2005,45 @@ export type Wig = {
         76,
         207,
         7
+      ]
+    },
+    {
+      "name": "unstakeRequested",
+      "discriminator": [
+        21,
+        253,
+        177,
+        85,
+        129,
+        206,
+        42,
+        152
+      ]
+    },
+    {
+      "name": "wigStaked",
+      "discriminator": [
+        101,
+        117,
+        69,
+        2,
+        105,
+        25,
+        219,
+        24
+      ]
+    },
+    {
+      "name": "wigWithdrawn",
+      "discriminator": [
+        195,
+        191,
+        57,
+        141,
+        240,
+        93,
+        39,
+        172
       ]
     }
   ],
@@ -1583,11 +2155,73 @@ export type Wig = {
     },
     {
       "code": 6021,
-      "name": "invalidWigAccount",
-      "msg": "Token account does not hold the user's $WIG"
+      "name": "notEnoughStaked",
+      "msg": "You don't have that much $WIG staked"
+    },
+    {
+      "code": 6022,
+      "name": "capacityInUse",
+      "msg": "Your open calls are using this $WIG. Wait for them to settle, or unstake less"
+    },
+    {
+      "code": 6023,
+      "name": "nothingToWithdraw",
+      "msg": "Nothing is waiting to be withdrawn"
+    },
+    {
+      "code": 6024,
+      "name": "cooldownActive",
+      "msg": "The 7 day unstaking cooldown isn't over yet"
+    },
+    {
+      "code": 6025,
+      "name": "missingStake",
+      "msg": "Pass the user's stake account"
+    },
+    {
+      "code": 6026,
+      "name": "alreadyReleased",
+      "msg": "Boost capacity was already released"
+    },
+    {
+      "code": 6027,
+      "name": "releaseCapacityFirst",
+      "msg": "Release the position's boost capacity first"
+    },
+    {
+      "code": 6028,
+      "name": "boostCapReached",
+      "msg": "You've reached the boost limit for this epoch"
     }
   ],
   "types": [
+    {
+      "name": "boostClaim",
+      "docs": [
+        "Boost one wallet has received from one epoch."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "user",
+            "type": "pubkey"
+          },
+          {
+            "name": "epoch",
+            "type": "u64"
+          },
+          {
+            "name": "claimed",
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
     {
       "name": "boostClaimed",
       "type": {
@@ -1808,11 +2442,18 @@ export type Wig = {
             "type": "u8"
           },
           {
+            "name": "maxBoostPerEpoch",
+            "docs": [
+              "Most boost one wallet can receive per epoch, in lamports."
+            ],
+            "type": "u64"
+          },
+          {
             "name": "reserved",
             "type": {
               "array": [
                 "u8",
-                64
+                56
               ]
             }
           }
@@ -1882,6 +2523,13 @@ export type Wig = {
             "type": "pubkey"
           },
           {
+            "name": "capacityReleased",
+            "docs": [
+              "True once this position no longer reserves staked $WIG. At a fixed offset for filtering."
+            ],
+            "type": "bool"
+          },
+          {
             "name": "stake",
             "type": "u64"
           },
@@ -1892,7 +2540,7 @@ export type Wig = {
           {
             "name": "eligibleAtRisk",
             "docs": [
-              "min(at_risk, $WIG value) when the call was placed."
+              "min(at_risk, unused staked $WIG value) when the call was placed."
             ],
             "type": "u64"
           },
@@ -2200,9 +2848,110 @@ export type Wig = {
           }
         ]
       }
+    },
+    {
+      "name": "unstakeRequested",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "user",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "unlockTs",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "userStake",
+      "docs": [
+        "One wallet's staked $WIG."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "user",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "docs": [
+              "Raw $WIG that counts toward boost."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "pending",
+            "docs": [
+              "Raw $WIG in cooldown. Counts toward nothing."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "unlockTs",
+            "type": "i64"
+          },
+          {
+            "name": "capacityUsed",
+            "docs": [
+              "Lamports of eligible at-risk reserved by open positions."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "wigStaked",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "user",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "wigWithdrawn",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "user",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          }
+        ]
+      }
     }
   ],
   "constants": [
+    {
+      "name": "boostClaimSeed",
+      "type": "bytes",
+      "value": "[98, 111, 111, 115, 116, 95, 99, 108, 97, 105, 109]"
+    },
     {
       "name": "boostClaimWindow",
       "docs": [
@@ -2227,14 +2976,6 @@ export type Wig = {
       "value": "[101, 112, 111, 99, 104]"
     },
     {
-      "name": "keeperGrace",
-      "docs": [
-        "A round not locked or settled this long after it was due can be cancelled by anyone."
-      ],
-      "type": "i64",
-      "value": "86400"
-    },
-    {
       "name": "marketSeed",
       "type": "bytes",
       "value": "[109, 97, 114, 107, 101, 116]"
@@ -2248,6 +2989,16 @@ export type Wig = {
       "name": "roundSeed",
       "type": "bytes",
       "value": "[114, 111, 117, 110, 100]"
+    },
+    {
+      "name": "stakeSeed",
+      "type": "bytes",
+      "value": "[115, 116, 97, 107, 101]"
+    },
+    {
+      "name": "stakeVaultSeed",
+      "type": "bytes",
+      "value": "[115, 116, 97, 107, 101, 95, 118, 97, 117, 108, 116]"
     },
     {
       "name": "vaultSeed",

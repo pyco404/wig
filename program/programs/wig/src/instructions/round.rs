@@ -161,9 +161,9 @@ pub fn cancel_round(ctx: Context<CancelRound>) -> Result<()> {
     let allowed = match round.status {
         RoundStatus::Open => {
             let one_sided = round.up_at_risk == 0 || round.down_at_risk == 0;
-            now >= round.lock_ts && (one_sided || now >= add_ts(round.lock_ts, KEEPER_GRACE)?)
+            now >= round.lock_ts && (one_sided || now >= add_ts(round.lock_ts, refund_delay(round.duration))?)
         }
-        RoundStatus::Locked => now >= add_ts(round.end_ts, KEEPER_GRACE)?,
+        RoundStatus::Locked => now >= add_ts(round.end_ts, refund_delay(round.duration))?,
         _ => false,
     };
     require!(allowed, WigError::NotCancellable);

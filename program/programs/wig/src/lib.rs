@@ -26,8 +26,24 @@ pub mod wig {
         new_keeper: Option<Pubkey>,
         min_risk: Option<u8>,
         max_risk: Option<u8>,
+        max_boost_per_epoch: Option<u64>,
     ) -> Result<()> {
-        instructions::update_config(ctx, new_admin, new_keeper, min_risk, max_risk)
+        instructions::update_config(ctx, new_admin, new_keeper, min_risk, max_risk, max_boost_per_epoch)
+    }
+    pub fn init_staking(ctx: Context<InitStaking>) -> Result<()> {
+        instructions::init_staking(ctx)
+    }
+    pub fn stake_wig(ctx: Context<StakeWig>, amount: u64) -> Result<()> {
+        instructions::stake_wig(ctx, amount)
+    }
+    pub fn request_unstake(ctx: Context<RequestUnstake>, amount: u64) -> Result<()> {
+        instructions::request_unstake(ctx, amount)
+    }
+    pub fn withdraw_wig(ctx: Context<WithdrawWig>) -> Result<()> {
+        instructions::withdraw_wig(ctx)
+    }
+    pub fn release_capacity(ctx: Context<ReleaseCapacity>) -> Result<()> {
+        instructions::release_capacity(ctx)
     }
     pub fn set_wig_price(ctx: Context<SetWigPrice>, price: u64) -> Result<()> {
         instructions::set_wig_price(ctx, price)

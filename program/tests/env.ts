@@ -10,6 +10,7 @@ import { getProgram, instructions, LAMPORTS, pda, PROGRAM_ID, wigAta, type SideN
 const addr = (k: PublicKey) => address(k.toBase58());
 const LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
 export const sol = (n: number) => BigInt(Math.round(n * LAMPORTS));
+export const wig = (whole: number) => BigInt(Math.round(whole * 1e6));
 export const HOUR = 3600;
 export const DAY = 86400;
 
@@ -31,6 +32,7 @@ export class Env {
     if (init) {
       await e.send(e.admin, e.ix.initConfig(e.admin.publicKey, e.keeper.publicKey, e.wigMint));
       // 1 WIG = 1000 lamports, so 1M WIG = 1 SOL
+      await e.send(e.admin, e.ix.initStaking(e.admin.publicKey, e.wigMint, TOKEN_PROGRAM_ID));
       await e.send(e.keeper, e.ix.setWigPrice(e.keeper.publicKey, 1_000_000_000n));
     }
     return e;
@@ -80,11 +82,11 @@ export class Env {
     return k;
   }
 
-  /** Sets a wallet's $WIG balance in whole tokens and returns the token account. */
+  /** Sets a wallet's unstaked $WIG balance in whole tokens. */
   setWig(user: PublicKey, whole: number, mint = this.wigMint): PublicKey {
     const data = Buffer.alloc(AccountLayout.span);
     AccountLayout.encode({
-      mint, owner: user, amount: BigInt(whole) * 1_000_000n, delegateOption: 0, delegate: PublicKey.default,
+      mint, owner: user, amount: wig(whole), delegateOption: 0, delegate: PublicKey.default,
       state: 1, isNativeOption: 0, isNative: 0n, delegatedAmount: 0n, closeAuthorityOption: 0,
       closeAuthority: PublicKey.default,
     }, data);
@@ -92,6 +94,17 @@ export class Env {
     this.setAccount(key, TOKEN_PROGRAM_ID, data);
     return key;
   }
+
+  /** Gives the wallet $WIG and stakes it. */
+  async stake(user: Keypair, whole: number) {
+    this.setWig(user.publicKey, whole);
+    await this.send(user, this.ix.stakeWig(user.publicKey, this.wigMint, TOKEN_PROGRAM_ID, wig(whole)));
+  }
+  userStake = (u: Keypair) => this.decode<anchor.IdlAccounts<Wig>["userStake"]>("userStake", pda.stake(u.publicKey));
+  capacity = (u: Keypair) => BigInt(this.userStake(u).capacityUsed.toString());
+  unstake = (u: Keypair, whole: number) => this.send(u, this.ix.requestUnstake(u.publicKey, wig(whole)));
+  withdraw = (u: Keypair) => this.send(u, this.ix.withdrawWig(u.publicKey, this.wigMint, TOKEN_PROGRAM_ID));
+  wigBalance = (k: PublicKey) => AccountLayout.decode(this.read(k)!.data).amount;
 
   now = () => Number(this.svm.getClock().unixTimestamp);
   setTime(ts: number) {
@@ -143,8 +156,8 @@ export class Env {
     await this.send(this.keeper, this.ix.createRound(this.keeper.publicKey, mint, duration, id));
     return pda.round(mint, duration, id);
   }
-  call(user: Keypair, round: PublicKey, side: SideName, stake: bigint, risk: number, wig: PublicKey | null = null) {
-    return this.send(user, this.ix.placeCall(user.publicKey, round, side, stake, risk, wig));
+  call(user: Keypair, round: PublicKey, side: SideName, stake: bigint, risk: number) {
+    return this.send(user, this.ix.placeCall(user.publicKey, round, side, stake, risk, this.exists(pda.stake(user.publicKey))));
   }
   ref(key: PublicKey) {
     const r = this.round(key);
@@ -165,13 +178,13 @@ export class Env {
   /** Claims and returns what the wallet received, before the network fee. */
   async claim(user: Keypair, round: PublicKey): Promise<bigint> {
     const before = this.balance(user.publicKey);
-    await this.send(user, this.ix.claim(user.publicKey, round));
+    await this.send(user, this.ix.claim(user.publicKey, round, this.exists(pda.stake(user.publicKey))));
     return this.balance(user.publicKey) - before + FEE;
   }
-  async claimBoost(user: Keypair, round: PublicKey, epoch: number, wig: PublicKey | null): Promise<bigint> {
-    const before = this.balance(user.publicKey);
-    await this.send(user, this.ix.claimBoost(user.publicKey, round, epoch, wig));
-    return this.balance(user.publicKey) - before + FEE;
+  async claimBoost(user: Keypair, round: PublicKey, epoch: number): Promise<bigint> {
+    // Read the position, because the first claim of an epoch also pays rent for the tally account.
+    await this.send(user, this.ix.claimBoost(user.publicKey, round, epoch));
+    return BigInt(this.position(round, user).boostPaid.toString());
   }
   async closeAndFund(id: number) {
     this.setTime(Math.max(this.now(), this.epoch(id).endTs.toNumber()));

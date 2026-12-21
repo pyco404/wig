@@ -1,17 +1,5 @@
 use crate::{constants::*, error::WigError, events::*, math::*, state::*};
 use anchor_lang::{prelude::*, system_program};
-use anchor_spl::token_interface::TokenAccount;
-
-/// $WIG held in the given account, valued in lamports. No account means no $WIG.
-pub fn user_wig_value(
-    config: &Config,
-    user: &Pubkey,
-    account: Option<&InterfaceAccount<TokenAccount>>,
-) -> Result<u64> {
-    let Some(account) = account else { return Ok(0) };
-    require!(account.owner == *user && account.mint == config.wig_mint, WigError::InvalidWigAccount);
-    wig_value(account.amount, config.wig_price, config.wig_decimals)
-}
 
 /// Moves lamports out of a program-owned account, never touching its rent.
 pub fn pay_from(vault: &AccountInfo, to: &AccountInfo, amount: u64) -> Result<()> {
@@ -38,7 +26,9 @@ pub struct PlaceCall<'info> {
         seeds = [POSITION_SEED, round.key().as_ref(), user.key().as_ref()], bump
     )]
     pub position: Account<'info, Position>,
-    pub wig_account: Option<InterfaceAccount<'info, TokenAccount>>,
+    /// Leave out to call without boost.
+    #[account(mut, seeds = [STAKE_SEED, user.key().as_ref()], bump = user_stake.bump)]
+    pub user_stake: Option<Account<'info, UserStake>>,
     pub system_program: Program<'info, System>,
 }
 
@@ -54,8 +44,10 @@ pub fn place_call(ctx: Context<PlaceCall>, side: Side, stake: u64, risk: u8) -> 
     );
     let at_risk = mul_div(stake, risk as u64, 100)?;
     require!(at_risk > 0, WigError::StakeTooSmall);
-    let wig = user_wig_value(config, &user, ctx.accounts.wig_account.as_ref())?;
-    let eligible_at_risk = at_risk.min(wig);
+    let eligible_at_risk = match &mut ctx.accounts.user_stake {
+        Some(stake) => stake.reserve(config, at_risk)?,
+        None => 0,
+    };
 
     let round: &mut Round = &mut ctx.accounts.round;
     require!(round.status == RoundStatus::Open && now < round.lock_ts, WigError::CallsClosed);
@@ -74,6 +66,7 @@ pub fn place_call(ctx: Context<PlaceCall>, side: Side, stake: u64, risk: u8) -> 
     ctx.accounts.position.set_inner(Position {
         round: round_key,
         user,
+        capacity_released: eligible_at_risk == 0,
         stake,
         at_risk,
         eligible_at_risk,
@@ -114,6 +107,9 @@ pub struct Claim<'info> {
     pub position: Account<'info, Position>,
     #[account(mut, seeds = [BOOST_VAULT_SEED], bump = boost_vault.bump)]
     pub boost_vault: Account<'info, BoostVault>,
+    /// Needed only while the position still reserves boost capacity.
+    #[account(mut, seeds = [STAKE_SEED, user.key().as_ref()], bump = user_stake.bump)]
+    pub user_stake: Option<Account<'info, UserStake>>,
 }
 
 pub fn claim(ctx: Context<Claim>) -> Result<()> {
@@ -141,6 +137,9 @@ pub fn claim(ctx: Context<Claim>) -> Result<()> {
         Some(_) => sub(position.stake, position.at_risk)?,
     };
 
+    if !position.capacity_released {
+        ctx.accounts.user_stake.as_mut().ok_or(WigError::MissingStake)?.release(position)?;
+    }
     position.claimed = true;
     position.payout = payout;
     // A loser's at-risk stays in `owed`: it is paid out as winnings and dust.
@@ -168,5 +167,6 @@ pub struct ClosePosition<'info> {
 pub fn close_position(ctx: Context<ClosePosition>) -> Result<()> {
     let round_closed = ctx.accounts.round.owner != &crate::ID;
     require!(ctx.accounts.position.claimed || round_closed, WigError::ClaimPayoutFirst);
+    require!(ctx.accounts.position.capacity_released, WigError::ReleaseCapacityFirst);
     Ok(())
 }

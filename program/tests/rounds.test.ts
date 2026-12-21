@@ -48,6 +48,42 @@ describe("round schedule", () => {
   });
 });
 
+describe("rolling rounds", () => {
+  it("locks one round and opens the next in a single transaction", async () => {
+    const { e, round } = await mixedRound();
+    const k = e.keeper.publicKey;
+    e.setTime(e.round(round).lockTs.toNumber());
+    await e.send(e.keeper, e.ix.lockRound(k, e.ref(round), 100n), e.ix.createRound(k, e.mint, HOUR, 1));
+    const next = e.round(pda.round(e.mint, HOUR, 1));
+    expect(e.round(round).status).toEqual({ locked: {} });
+    expect(next.status).toEqual({ open: {} });
+    expect(next.openTs.toNumber()).toBe(e.round(round).lockTs.toNumber());
+  });
+
+  it("runs several live rounds at once, each with its own calls, prices and payouts", async () => {
+    const e = await Env.create();
+    const [a, b] = [e.wallet(), e.wallet()];
+    const rounds = [await e.createRound(HOUR, 0)];
+    // A 1h round opens every 15 minutes, so four are live when the first one ends.
+    for (let i = 0; i < 4; i++) {
+      await e.call(a, rounds[i], "up", sol(i + 1), 100);
+      await e.call(b, rounds[i], "down", sol(1), 100);
+      await e.lock(rounds[i], BigInt(100 + i * 10));
+      rounds.push(await e.createRound(HOUR, i + 1));
+    }
+    expect(rounds.map((r) => Object.keys(e.round(r).status)[0])).toEqual(["locked", "locked", "locked", "locked", "open"]);
+    // Every round ends at 115: above the starts of the first two (100, 110), below the others (120, 130).
+    for (let i = 0; i < 4; i++) await e.settle(rounds[i], 115n);
+    expect(rounds.map((r) => Object.keys(e.round(r).status)[0])).toEqual(["upWon", "upWon", "downWon", "downWon", "open"]);
+    expect(await e.claim(a, rounds[1])).toBe(sol(3));
+    expect(await e.claim(b, rounds[1])).toBe(0n);
+    expect(await e.claim(a, rounds[2])).toBe(0n);
+    expect(await e.claim(b, rounds[2])).toBe(sol(4));
+    expect(await e.claim(a, rounds[0])).toBe(sol(2));
+    expect(await e.claim(b, rounds[3])).toBe(sol(5));
+  });
+});
+
 describe("placing calls", () => {
   it("records at-risk and moves the full stake to the vault", async () => {
     const { e, round, a } = await mixedRound();
@@ -64,10 +100,10 @@ describe("placing calls", () => {
     const u = e.wallet();
     const round = await e.createRound();
     for (const risk of [0, 4, 7, 101, 105, 255]) {
-      await e.fails("InvalidRisk", u, e.ix.placeCall(u.publicKey, round, "up", sol(1), risk, null));
+      await e.fails("InvalidRisk", u, e.ix.placeCall(u.publicKey, round, "up", sol(1), risk, false));
     }
-    await e.fails("StakeTooSmall", u, e.ix.placeCall(u.publicKey, round, "up", 19n, 5, null));
-    await e.fails("StakeTooSmall", u, e.ix.placeCall(u.publicKey, round, "up", 0n, 100, null));
+    await e.fails("StakeTooSmall", u, e.ix.placeCall(u.publicKey, round, "up", 19n, 5, false));
+    await e.fails("StakeTooSmall", u, e.ix.placeCall(u.publicKey, round, "up", 0n, 100, false));
   });
 
   it("allows one position per wallet, on either side", async () => {
@@ -75,14 +111,14 @@ describe("placing calls", () => {
     const u = e.wallet();
     const round = await e.createRound();
     await e.call(u, round, "up", sol(1), 50);
-    await e.fails("already in use", u, e.ix.placeCall(u.publicKey, round, "up", sol(1), 50, null));
-    await e.fails("already in use", u, e.ix.placeCall(u.publicKey, round, "down", sol(1), 50, null));
+    await e.fails("already in use", u, e.ix.placeCall(u.publicKey, round, "up", sol(1), 50, false));
+    await e.fails("already in use", u, e.ix.placeCall(u.publicKey, round, "down", sol(1), 50, false));
   });
 
   it("rejects calls from lock time on, even before the keeper locks", async () => {
     const { e, round } = await mixedRound();
     const late = e.wallet();
-    const place = () => e.ix.placeCall(late.publicKey, round, "up", sol(1), 50, null);
+    const place = () => e.ix.placeCall(late.publicKey, round, "up", sol(1), 50, false);
     e.setTime(e.round(round).lockTs.toNumber());
     await e.fails("CallsClosed", late, place());
     await e.lock(round);
@@ -144,7 +180,7 @@ describe("settlement", () => {
     await e.fails("InvalidPrice", e.keeper, e.ix.lockRound(e.keeper.publicKey, e.ref(round), 0n));
     await e.lock(round, 100n);
     await e.fails("TooEarly", e.keeper, e.ix.settleRound(e.keeper.publicKey, round, 0, 1n));
-    await e.fails("WrongStatus", a, e.ix.claim(a.publicKey, round));
+    await e.fails("WrongStatus", a, e.ix.claim(a.publicKey, round, false));
     e.setTime(e.round(round).endTs.toNumber());
     await e.fails("Unauthorized", a, e.ix.settleRound(a.publicKey, round, 0, 1n));
     await e.settle(round, 101n);
@@ -158,9 +194,9 @@ describe("claims", () => {
     await e.lock(round, 100n);
     await e.settle(round, 101n);
     await e.claim(a, round);
-    await e.fails("AlreadyClaimed", a, e.ix.claim(a.publicKey, round));
+    await e.fails("AlreadyClaimed", a, e.ix.claim(a.publicKey, round, false));
     await e.claim(c, round);
-    await e.fails("AlreadyClaimed", c, e.ix.claim(c.publicKey, round));
+    await e.fails("AlreadyClaimed", c, e.ix.claim(c.publicKey, round, false));
   });
 
   it("cannot claim someone else's position", async () => {
@@ -169,7 +205,7 @@ describe("claims", () => {
     await e.settle(round, 101n);
     const ix = await e.program.methods.claim().accountsStrict({
       user: b.publicKey, round, vault: pda.vault(round), position: pda.position(round, a.publicKey),
-      boostVault: pda.boostVault(),
+      boostVault: pda.boostVault(), userStake: null,
     }).instruction();
     await expect(e.send(b, ix)).rejects.toThrow("Unauthorized");
   });
@@ -214,33 +250,39 @@ describe("cancelling", () => {
     await e.createRound(HOUR, 1);
   });
 
-  it("two-sided round can't be cancelled while the keeper is on time", async () => {
-    const { e, round } = await mixedRound();
-    e.setTime(e.round(round).lockTs.toNumber() + DAY - 1);
-    await e.fails("NotCancellable", e.keeper, e.ix.cancelRound(e.keeper.publicKey, e.ref(round)));
-  });
+  // max(1h, duration) after the missed lock or settle
+  it.each([[HOUR, HOUR], [4 * HOUR, 4 * HOUR], [DAY, DAY], [30 * DAY, 30 * DAY]])(
+    "duration %i: anyone can refund a round never locked, %i seconds late, and no sooner", async (duration, delay) => {
+      const e = await Env.create();
+      const [a, b] = [e.wallet(), e.wallet()];
+      const round = await e.createRound(duration);
+      await e.call(a, round, "up", sol(1), 50);
+      await e.call(b, round, "down", sol(2), 25);
+      e.setTime(e.round(round).lockTs.toNumber() + delay - 1);
+      await e.fails("NotCancellable", a, e.ix.cancelRound(a.publicKey, e.ref(round)));
+      e.advance(1);
+      await e.fails("TooLate", e.keeper, e.ix.lockRound(e.keeper.publicKey, e.ref(round), 1n));
+      await e.cancel(round, a);
+      expect(await e.claim(a, round)).toBe(sol(1));
+      expect(await e.claim(b, round)).toBe(sol(2));
+      await e.createRound(duration, 1);
+    });
 
-  it("anyone can refund a round never locked, 24h after lock time", async () => {
-    const { e, round, a, b, c, d } = await mixedRound();
-    e.setTime(e.round(round).lockTs.toNumber() + DAY);
-    await e.fails("TooLate", e.keeper, e.ix.lockRound(e.keeper.publicKey, e.ref(round), 1n));
-    await e.cancel(round, a);
-    for (const [u, stake] of [[a, 1], [b, 2], [c, 1], [d, 4]] as const) {
-      expect(await e.claim(u, round)).toBe(sol(stake));
-    }
-    await e.createRound(HOUR, 1);
-  });
-
-  it("anyone can refund a round never settled, 24h after end time", async () => {
-    const { e, round, a, c } = await mixedRound();
-    await e.lock(round);
-    e.setTime(e.round(round).endTs.toNumber() + DAY - 1);
-    await e.fails("NotCancellable", a, e.ix.cancelRound(a.publicKey, e.ref(round)));
-    e.advance(1);
-    await e.cancel(round, a);
-    expect(await e.claim(c, round)).toBe(sol(1));
-    await e.fails("WrongStatus", e.keeper, e.ix.settleRound(e.keeper.publicKey, round, 0, 1n));
-  });
+  it.each([[HOUR, HOUR], [7 * DAY, 7 * DAY]])(
+    "duration %i: anyone can refund a round never settled, %i seconds late, and no sooner", async (duration, delay) => {
+      const e = await Env.create();
+      const [a, b] = [e.wallet(), e.wallet()];
+      const round = await e.createRound(duration);
+      await e.call(a, round, "up", sol(1), 50);
+      await e.call(b, round, "down", sol(2), 25);
+      await e.lock(round);
+      e.setTime(e.round(round).endTs.toNumber() + delay - 1);
+      await e.fails("NotCancellable", a, e.ix.cancelRound(a.publicKey, e.ref(round)));
+      e.advance(1);
+      await e.cancel(round, a);
+      expect(await e.claim(b, round)).toBe(sol(2));
+      await e.fails("WrongStatus", e.keeper, e.ix.settleRound(e.keeper.publicKey, round, 0, 1n));
+    });
 
   it("cancelling an old locked round leaves the newer open round alone", async () => {
     const { e, round } = await mixedRound();
@@ -279,7 +321,7 @@ describe("closing accounts", () => {
     await e.fails("ClaimPayoutFirst", a, e.ix.closePosition(a.publicKey, round));
     await e.claim(a, round);
     await e.send(a, e.ix.closePosition(a.publicKey, round));
-    await e.fails("AccountNotInitialized", a, e.ix.claim(a.publicKey, round));
+    await e.fails("AccountNotInitialized", a, e.ix.claim(a.publicKey, round, false));
   });
 
   it("lamports sent straight to a round vault don't change payouts", async () => {

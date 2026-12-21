@@ -14,7 +14,9 @@ pub struct Config {
     pub max_risk: u8,
     pub price_source: PriceSource,
     pub bump: u8,
-    pub reserved: [u8; 64],
+    /// Most boost one wallet can receive per epoch, in lamports.
+    pub max_boost_per_epoch: u64,
+    pub reserved: [u8; 56],
 }
 
 /// Where round prices come from. Add a variant per oracle and handle it in `oracle.rs`.
@@ -141,9 +143,11 @@ pub struct RoundVault {}
 pub struct Position {
     pub round: Pubkey,
     pub user: Pubkey,
+    /// True once this position no longer reserves staked $WIG. At a fixed offset for filtering.
+    pub capacity_released: bool,
     pub stake: u64,
     pub at_risk: u64,
-    /// min(at_risk, $WIG value) when the call was placed.
+    /// min(at_risk, unused staked $WIG value) when the call was placed.
     pub eligible_at_risk: u64,
     pub payout: u64,
     pub boost_paid: u64,
@@ -154,6 +158,31 @@ pub struct Position {
     pub risk: u8,
     pub claimed: bool,
     pub boost_claimed: bool,
+    pub bump: u8,
+}
+
+/// One wallet's staked $WIG.
+#[account]
+#[derive(InitSpace)]
+pub struct UserStake {
+    pub user: Pubkey,
+    /// Raw $WIG that counts toward boost.
+    pub amount: u64,
+    /// Raw $WIG in cooldown. Counts toward nothing.
+    pub pending: u64,
+    pub unlock_ts: i64,
+    /// Lamports of eligible at-risk reserved by open positions.
+    pub capacity_used: u64,
+    pub bump: u8,
+}
+
+/// Boost one wallet has received from one epoch.
+#[account]
+#[derive(InitSpace)]
+pub struct BoostClaim {
+    pub user: Pubkey,
+    pub epoch: u64,
+    pub claimed: u64,
     pub bump: u8,
 }
 

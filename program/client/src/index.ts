@@ -36,6 +36,8 @@ export type PositionAccount = anchor.IdlAccounts<Wig>["position"];
 export type ConfigAccount = anchor.IdlAccounts<Wig>["config"];
 export type MarketAccount = anchor.IdlAccounts<Wig>["market"];
 export type EpochAccount = anchor.IdlAccounts<Wig>["boostEpoch"];
+export type UserStakeAccount = anchor.IdlAccounts<Wig>["userStake"];
+export type BoostClaimAccount = anchor.IdlAccounts<Wig>["boostClaim"];
 export type BoostVaultAccount = anchor.IdlAccounts<Wig>["boostVault"];
 
 /** Anchor encodes enums as `{ variant: {} }`. */
@@ -52,6 +54,10 @@ export const pda = {
   market: (mint: PublicKey, duration: number) => find(Buffer.from("market"), mint.toBuffer(), i64(duration)),
   round: (mint: PublicKey, duration: number, id: number | bigint | anchor.BN) =>
     find(Buffer.from("round"), mint.toBuffer(), i64(duration), u64(id)),
+  stake: (user: PublicKey) => find(Buffer.from("stake"), user.toBuffer()),
+  stakeVault: () => find(Buffer.from("stake_vault")),
+  boostClaim: (epoch: number | bigint | anchor.BN, user: PublicKey) =>
+    find(Buffer.from("boost_claim"), u64(epoch), user.toBuffer()),
   vault: (round: PublicKey) => find(Buffer.from("vault"), round.toBuffer()),
   position: (round: PublicKey, user: PublicKey) => find(Buffer.from("position"), round.toBuffer(), user.toBuffer()),
   programData: () => PublicKey.findProgramAddressSync([PROGRAM_ID.toBuffer()], BPF_LOADER_UPGRADEABLE)[0],
@@ -70,10 +76,11 @@ export function wigAta(mint: PublicKey, user: PublicKey, tokenProgram: PublicKey
 
 /** The user's $WIG account and raw balance, or null if they have none. */
 export async function findWigAccount(connection: Connection, mint: PublicKey, user: PublicKey) {
-  const keys = [TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID].map((p) => wigAta(mint, user, p));
+  const programs = [TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID];
+  const keys = programs.map((p) => wigAta(mint, user, p));
   const infos: (AccountInfo<Buffer> | null)[] = await connection.getMultipleAccountsInfo(keys);
   const i = infos.findIndex((a) => a !== null && a.data.length >= 72);
-  return i < 0 ? null : { address: keys[i], amount: Buffer.from(infos[i]!.data).readBigUInt64LE(64) };
+  return i < 0 ? null : { address: keys[i], tokenProgram: programs[i], amount: Buffer.from(infos[i]!.data).readBigUInt64LE(64) };
 }
 
 type Ref = { key: PublicKey; mint: PublicKey; duration: number };
@@ -93,10 +100,34 @@ export function instructions(program: WigProgram) {
       }).instruction(),
     updateConfig: (
       admin: PublicKey,
-      to: { admin?: PublicKey; keeper?: PublicKey; minRisk?: number; maxRisk?: number },
+      to: { admin?: PublicKey; keeper?: PublicKey; minRisk?: number; maxRisk?: number; maxBoostPerEpoch?: bigint },
     ) =>
-      m.updateConfig(to.admin ?? null, to.keeper ?? null, to.minRisk ?? null, to.maxRisk ?? null)
+      m.updateConfig(
+        to.admin ?? null, to.keeper ?? null, to.minRisk ?? null, to.maxRisk ?? null,
+        to.maxBoostPerEpoch === undefined ? null : lamports(to.maxBoostPerEpoch),
+      )
         .accountsStrict({ admin, config }).instruction(),
+    initStaking: (admin: PublicKey, wigMint: PublicKey, tokenProgram: PublicKey) =>
+      m.initStaking().accountsStrict({
+        admin, config, wigMint, stakeVault: pda.stakeVault(), tokenProgram, systemProgram: system,
+      }).instruction(),
+    /** Amounts are raw $WIG units. */
+    stakeWig: (user: PublicKey, wigMint: PublicKey, tokenProgram: PublicKey, amount: bigint) =>
+      m.stakeWig(lamports(amount)).accountsStrict({
+        user, config, userStake: pda.stake(user), wigMint, userWig: wigAta(wigMint, user, tokenProgram),
+        stakeVault: pda.stakeVault(), tokenProgram, systemProgram: system,
+      }).instruction(),
+    requestUnstake: (user: PublicKey, amount: bigint) =>
+      m.requestUnstake(lamports(amount)).accountsStrict({ user, config, userStake: pda.stake(user) }).instruction(),
+    withdrawWig: (user: PublicKey, wigMint: PublicKey, tokenProgram: PublicKey) =>
+      m.withdrawWig().accountsStrict({
+        user, config, userStake: pda.stake(user), wigMint, userWig: wigAta(wigMint, user, tokenProgram),
+        stakeVault: pda.stakeVault(), tokenProgram,
+      }).instruction(),
+    releaseCapacity: (signer: PublicKey, round: PublicKey, user: PublicKey) =>
+      m.releaseCapacity().accountsStrict({
+        signer, position: pda.position(round, user), round, userStake: pda.stake(user),
+      }).instruction(),
     setWigPrice: (keeper: PublicKey, price: bigint) =>
       m.setWigPrice(lamports(price)).accountsStrict({ keeper, config }).instruction(),
     createRound: (keeper: PublicKey, mint: PublicKey, duration: number, id: number | bigint) => {
@@ -106,11 +137,11 @@ export function instructions(program: WigProgram) {
       }).instruction();
     },
     placeCall: (
-      user: PublicKey, round: PublicKey, side: SideName, stake: bigint, risk: number, wigAccount: PublicKey | null,
+      user: PublicKey, round: PublicKey, side: SideName, stake: bigint, risk: number, hasStake: boolean,
     ) =>
       m.placeCall(side === "up" ? { up: {} } : { down: {} }, lamports(stake), risk).accountsStrict({
-        user, config, round, vault: pda.vault(round), position: pda.position(round, user), wigAccount,
-        systemProgram: system,
+        user, config, round, vault: pda.vault(round), position: pda.position(round, user),
+        userStake: hasStake ? pda.stake(user) : null, systemProgram: system,
       }).instruction(),
     lockRound: (keeper: PublicKey, r: Ref, price: bigint) =>
       m.lockRound(lamports(price)).accountsStrict({
@@ -122,9 +153,11 @@ export function instructions(program: WigProgram) {
       }).instruction(),
     cancelRound: (signer: PublicKey, r: Ref) =>
       m.cancelRound().accountsStrict({ signer, market: pda.market(r.mint, r.duration), round: r.key }).instruction(),
-    claim: (user: PublicKey, round: PublicKey) =>
+    /** `hasStake`: whether the user has a stake account. */
+    claim: (user: PublicKey, round: PublicKey, hasStake: boolean) =>
       m.claim().accountsStrict({
         user, round, vault: pda.vault(round), position: pda.position(round, user), boostVault,
+        userStake: hasStake ? pda.stake(user) : null,
       }).instruction(),
     closeRound: (keeper: PublicKey, round: PublicKey, rentPayer: PublicKey) =>
       m.closeRound().accountsStrict({ keeper, config, round, vault: pda.vault(round), rentPayer }).instruction(),
@@ -136,9 +169,10 @@ export function instructions(program: WigProgram) {
       }).instruction(),
     fundEpoch: (keeper: PublicKey, id: number) =>
       m.fundEpoch().accountsStrict({ keeper, config, boostVault, epoch: pda.epoch(id) }).instruction(),
-    claimBoost: (user: PublicKey, round: PublicKey, epochId: number, wigAccount: PublicKey | null) =>
+    claimBoost: (user: PublicKey, round: PublicKey, epochId: number) =>
       m.claimBoost().accountsStrict({
-        user, config, position: pda.position(round, user), boostVault, epoch: pda.epoch(epochId), wigAccount,
+        user, config, position: pda.position(round, user), boostVault, epoch: pda.epoch(epochId),
+        userStake: pda.stake(user), boostClaim: pda.boostClaim(epochId, user), systemProgram: system,
       }).instruction(),
     expireEpoch: (signer: PublicKey, id: number) =>
       m.expireEpoch().accountsStrict({ signer, boostVault, epoch: pda.epoch(id) }).instruction(),
@@ -150,6 +184,9 @@ export function estimateWin(atRisk: bigint, mySide: bigint, otherSide: bigint): 
   const total = mySide + atRisk;
   return total === 0n ? 0n : (atRisk * otherSide) / total;
 }
+
+/** How long after a missed lock or settle anyone can refund a round. */
+export const refundDelay = (duration: number): number => Math.max(HOUR, duration);
 
 export const atRiskOf = (stake: bigint, risk: number): bigint => (stake * BigInt(risk)) / 100n;
 
@@ -163,4 +200,6 @@ export const roundFilters = {
 export const positionFilters = {
   round: (round: PublicKey) => ({ memcmp: { offset: 8, bytes: round.toBase58() } }),
   user: (user: PublicKey) => ({ memcmp: { offset: 40, bytes: user.toBase58() } }),
+  /** Positions still reserving staked $WIG. */
+  reserving: () => ({ memcmp: { offset: 72, bytes: B58.encode(Buffer.from([0])) } }),
 };
