@@ -23,9 +23,9 @@ try {
   await page.locator("svg path").first().waitFor({ timeout: 30_000 });
   await page.screenshot({ path: `${out}/rounds.png`, fullPage: true });
 
-  await page.getByRole("banner").getByRole("button", { name: "Connect wallet" }).click();
+  await page.getByRole("banner").getByRole("button", { name: "Sign in" }).click();
   await page.getByRole("button", { name: /Burner/ }).click();
-  const wallet = page.getByRole("button", { name: /^Disconnect/ });
+  const wallet = page.getByRole("button", { name: /^Sign out/ });
   await wallet.waitFor();
   const address = new PublicKey((await wallet.getAttribute("title"))!.split(" ")[0]);
   await connection.confirmTransaction(await connection.requestAirdrop(address, 10e9), "confirmed");
@@ -51,25 +51,15 @@ try {
     await page.screenshot({ path: `${out}/${file}.png`, fullPage: true });
   }
 
-  // Stake $WIG in the UI, unstake a quarter, and withdraw after the short build's 20s cooldown.
+  // Hold $WIG. The keeper posts it once it has been held for the short build's 12 second "24h".
   const admin = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(process.env.ADMIN_KEY!, "utf8"))));
   const program = getProgram(connection);
   const { wigMint } = await program.account.config.fetch(pda.config());
   const ata = await getOrCreateAssociatedTokenAccount(connection, admin, wigMint, address);
   await mintTo(connection, admin, wigMint, ata.address, admin, 1_000_000n * 1_000_000n);
-  await page.getByText("In wallet").locator("..").getByText("1,000,000").waitFor({ timeout: 45_000 });
-  await page.getByRole("button", { name: "Max" }).click();
-  await page.getByRole("button", { name: "Stake $WIG" }).click();
-  await page.getByText("Staked.", { exact: true }).waitFor({ timeout: 20_000 });
-  await page.getByRole("button", { name: "unstake", exact: true }).click();
-  await page.getByLabel("Amount to unstake").fill("250,000");
-  await page.getByRole("button", { name: "Start 7 day unstake" }).click();
-  await page.getByText("Ready to withdraw in").waitFor({ timeout: 20_000 });
-  await page.screenshot({ path: `${out}/staking.png`, fullPage: true });
-  await page.getByRole("button", { name: /^Withdraw 250,000/ }).click({ timeout: 45_000 });
-  await page.getByText("Withdrawn to your wallet.").waitFor({ timeout: 20_000 });
-  const stake = await program.account.userStake.fetch(pda.stake(address));
-  assert.equal(stake.amount.toString(), "750000000000");
+  await page.getByText("In your wallet now").locator("..").getByText("1,000,000").waitFor({ timeout: 20_000 });
+  await page.getByText("Counts for boost (24h low)").locator("..").getByText("1,000,000").waitFor({ timeout: 45_000 });
+  await page.screenshot({ path: `${out}/holding.png`, fullPage: true });
 
   // A whole 15s round: call Up in the UI, someone else calls Down, Up wins, claim in the UI.
   await page.getByRole("navigation").getByRole("link", { name: "Rounds" }).click();
@@ -106,9 +96,14 @@ try {
   await page.getByRole("listitem").filter({ hasText: "Won" }).getByText("Claimed", { exact: true }).waitFor({ timeout: 20_000 });
   await page.screenshot({ path: `${out}/boosted.png`, fullPage: true });
   const paid = (await mine()).find((p) => p.round.equals(short.round))!.boostPaid;
-  const after = await program.account.userStake.fetch(pda.stake(address));
-  assert(paid.gtn(0) && after.amount.sub(stake.amount).eq(paid), `boost ${paid} should be auto-staked`);
+  const after = (await connection.getTokenAccountBalance(ata.address)).value.amount;
+  assert(paid.gtn(0) && BigInt(after) === 1_000_000_000_000n + BigInt(paid.toString()), `boost ${paid} should be in the wallet`);
   await page.screenshot({ path: `${out}/claimed.png`, fullPage: true });
+
+  // Signing out closes everything; the dialog must not come back by itself.
+  await page.getByRole("banner").getByRole("button", { name: /^Sign out/ }).click();
+  await page.getByRole("banner").getByRole("button", { name: "Sign in" }).waitFor();
+  assert.equal(await page.getByRole("dialog").count(), 0);
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("navigation").getByRole("link", { name: "Rounds" }).click();

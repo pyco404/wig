@@ -1,25 +1,25 @@
 "use client";
-import { useWallet } from "@solana/wallet-adapter-react";
 import { pda, wigValue } from "@wig/client";
-import { StakePanel } from "@/components/stake-panel";
+import { SignInButton } from "@/components/header";
 import { Empty, Page, Wig } from "@/components/ui";
-import { useBoost, useNow, useStake } from "@/lib/chain";
+import { useBoost, useHolding, useNow } from "@/lib/chain";
 import { sol, span, units } from "@/lib/format";
+import { useSession } from "@/lib/session";
 
 export default function BoostPage() {
-  const { publicKey } = useWallet();
+  const { publicKey } = useSession();
   const { data: boost, isError } = useBoost();
-  const stake = useStake().data;
+  const holding = useHolding().data;
   const now = useNow();
   const stats: [string, string, string][] | undefined = boost && [
     ["Boost pot", `${units(boost.pot, boost.wigDecimals, true)} $WIG`, `~${sol(wigValue(boost.pot, boost.wigPriceRaw, boost.wigDecimals))} SOL. Goes to the current epoch when it closes`],
     [`Epoch ${boost.epoch.id} closes in`, now ? span(boost.epoch.endTs - now) : "–", "A new epoch starts every 24 hours"],
     ["At risk this epoch", `${sol(boost.epoch.totalAtRisk)} SOL`, "Winners and losers, in rounds settled so far"],
-    ["Your boost capacity", publicKey ? (stake ? `${sol(stake.free)} SOL` : "–") : "Not connected",
-      stake ? `${sol(stake.used)} of ${sol(stake.value)} SOL in use by open calls` : "Connect to see yours"],
+    ["Your boost capacity", publicKey ? (holding ? `${sol(holding.free)} SOL` : "–") : "Not signed in",
+      holding ? `${sol(holding.used)} of ${sol(holding.value)} SOL in use by open calls` : "Sign in to see yours"],
   ];
   return (
-    <Page title="$WIG Boost" intro="60% of $WIG creator fees buy $WIG for the boost pot. Every day it's shared with people whose calls were right and who stake $WIG.">
+    <Page title="$WIG Boost" intro="60% of $WIG creator fees buy $WIG for the boost pot. Every day it's shared with people whose calls were right and who hold $WIG. Nothing is locked.">
       {stats ? (
         <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {stats.map(([label, value, note]) => (
@@ -27,16 +27,25 @@ export default function BoostPage() {
           ))}
         </dl>
       ) : <section className="panel"><Empty>{isError ? "Couldn't load the boost vault. Retrying." : "Loading…"}</Empty></section>}
-      <StakePanel />
+      <section aria-labelledby="holding-title" className="panel space-y-3 p-5">
+        <h2 id="holding-title" className="text-lg font-bold">Your $WIG</h2>
+        {!publicKey ? <SignInButton /> : (
+          <dl className="grid gap-4 text-sm sm:grid-cols-2">
+            <div><dt className="text-muted">In your wallet now</dt><dd className="num mt-1 text-lg">{holding && boost ? units(holding.wallet, boost.wigDecimals) : "–"}</dd></div>
+            <div><dt className="text-muted">Counts for boost (24h low)</dt><dd className="num mt-1 text-lg">{holding && boost ? units(holding.low, boost.wigDecimals) : "–"}</dd></div>
+          </dl>
+        )}
+        <p className="max-w-[65ch] text-sm text-muted">Boost counts the lowest $WIG balance your wallet had over the last 24 hours, checked about once an hour. $WIG you buy today starts counting tomorrow. You can sell whenever you like.</p>
+      </section>
       <section className="panel space-y-3 p-5">
         <h2 className="text-lg font-bold">How your share is worked out</h2>
         <p className="num rounded-[10px] border border-line bg-bg p-3 text-sm">your boost = eligible at-risk ÷ all at-risk in the epoch × pot</p>
         <ul className="max-w-[70ch] list-disc space-y-2 pl-5 text-sm text-muted">
-          <li>Eligible at-risk is the smaller of what you put at risk and the value of your staked $WIG that no other open call is using.</li>
-          <li>An open call keeps its share of your stake in use until its round settles or is cancelled.</li>
-          <li>Your stake is checked when you call and again when you claim. The lower value counts.</li>
+          <li>Eligible at-risk is the smaller of what you put at risk and the value of your 24h low that no other open call is using.</li>
+          <li>An open call keeps its share of your $WIG in use until its round settles or is cancelled.</li>
+          <li>Your 24h low is checked when you call and again when you claim. The lower value counts.</li>
           <li>One wallet can receive up to {boost ? sol(boost.cap) : "–"} SOL worth of boost per epoch.</li>
-          <li>Boost is paid in $WIG and staked for you. Unstaking it takes the usual 7 days.</li>
+          <li>Boost is paid in $WIG to your wallet.</li>
           <li>A call counts in the epoch its round settles in.</li>
           <li>You have 7 days to claim once an epoch is funded. What&apos;s left goes back into the pot.</li>
         </ul>

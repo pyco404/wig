@@ -1,13 +1,13 @@
 "use client";
-import { useWallet } from "@solana/wallet-adapter-react";
 import { useMemo } from "react";
 import { Empty, Page } from "@/components/ui";
 import { usePositions, useRounds } from "@/lib/chain";
 import { short, sol } from "@/lib/format";
 import { profit, winner } from "@/lib/game";
+import { useSession } from "@/lib/session";
 
 export default function LeaderboardPage() {
-  const me = useWallet().publicKey?.toBase58();
+  const me = useSession().publicKey?.toBase58();
   const rounds = useRounds();
   const positions = usePositions("all");
   const rows = useMemo(() => {

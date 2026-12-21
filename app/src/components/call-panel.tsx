@@ -1,25 +1,25 @@
 "use client";
-import { useWallet } from "@solana/wallet-adapter-react";
 import { PublicKey } from "@solana/web3.js";
 import { atRiskOf, estimateWin, type SideName } from "@wig/client";
 import { useState } from "react";
-import { useBalance, useBoost, useNow, usePositions, useProgram, useSend, useStake } from "@/lib/chain";
+import { useBalance, useBoost, useNow, usePositions, useProgram, useSend, useHolding } from "@/lib/chain";
 import { parseSol, sol } from "@/lib/format";
 import { boostPayout, other } from "@/lib/game";
 import type { Round } from "@/lib/types";
-import { ConnectButton } from "./header";
+import { SignInButton } from "./header";
 import { Notice, SideTag, Wig } from "./ui";
+import { useSession } from "@/lib/session";
 
 const min = (a: bigint, b: bigint) => (a < b ? a : b);
 
 export function CallPanel({ round, symbol }: { round: Round | null; symbol: string }) {
-  const { publicKey } = useWallet();
+  const { publicKey } = useSession();
   const { ix } = useProgram();
   const now = useNow();
   const boostQuery = useBoost();
   const boost = boostQuery.data;
-  const stakeQuery = useStake();
-  const stakeInfo = stakeQuery.data;
+  const holdingQuery = useHolding();
+  const holding = holdingQuery.data;
   const balance = useBalance().data;
   const send = useSend();
   const [side, setSide] = useState<SideName>("up");
@@ -31,7 +31,7 @@ export function CallPanel({ round, symbol }: { round: Round | null; symbol: stri
   const atRisk = stake ? atRiskOf(stake, risk) : 0n;
   const win = round ? estimateWin(atRisk, round.atRisk[side], round.atRisk[other(side)]) : 0n;
   // Assumes this round settles in the current epoch, with nothing else added before then.
-  const eligible = min(atRisk, stakeInfo?.free ?? 0n);
+  const eligible = min(atRisk, holding?.free ?? 0n);
   const counted = (boost?.epoch.totalAtRisk ?? 0n) + (round ? round.atRisk.up + round.atRisk.down : 0n) + atRisk;
   const boostEst = boost
     ? boostPayout({ eligible, total: counted, pot: boost.pot, room: boost.cap, wigPrice: boost.wigPriceRaw, decimals: boost.wigDecimals })
@@ -41,8 +41,8 @@ export function CallPanel({ round, symbol }: { round: Round | null; symbol: stri
   const tooMuch = stake !== null && balance !== undefined && stake > balance;
   const name = side === "up" ? "Up" : "Down";
   const submit = () => {
-    if (!round || !publicKey || !stake || !stakeInfo) return;
-    send.mutate([ix.placeCall(publicKey, new PublicKey(round.key), side, stake, risk, stakeInfo?.exists ?? false)]);
+    if (!round || !publicKey || !stake || !holding) return;
+    send.mutate([ix.placeCall(publicKey, new PublicKey(round.key), side, stake, risk, holding?.exists ?? false)]);
   };
 
   return (
@@ -104,17 +104,17 @@ export function CallPanel({ round, symbol }: { round: Round | null; symbol: stri
             <div className="flex-wrap gap-x-3"><dt>+ $WIG boost (est.)</dt><dd className="ml-auto text-accent"><Wig raw={boostEst} plus compact /></dd></div>
             <div><dt>If wrong you keep</dt><dd>{sol((stake ?? 0n) - atRisk)} SOL</dd></div>
           </dl>
-          <p className="text-xs text-muted">Boost applies up to the $WIG you stake. Flat price or empty other side = full refund.</p>
+          <p className="text-xs text-muted">Boost applies up to the $WIG you've held for 24h. Flat price or empty other side = full refund.</p>
           {publicKey ? (
-            <button onClick={submit} disabled={!open || !stake || atRisk === 0n || tooMuch || !stakeInfo || send.isPending}
+            <button onClick={submit} disabled={!open || !stake || atRisk === 0n || tooMuch || !holding || send.isPending}
               className="btn min-h-13 w-full bg-accent font-head text-lg font-bold text-bg hover:bg-accent/90">
               {send.isPending ? "Confirming…" : !round ? "No open round" : !open ? "Calls closed" : `Call ${name} on $${symbol}`}
             </button>
           ) : (
-            <ConnectButton className="min-h-13 w-full text-lg" />
+            <SignInButton className="min-h-13 w-full text-lg" />
           )}
-          {publicKey && !stakeInfo && (boostQuery.isError || stakeQuery.isError) && (
-            <Notice error>Couldn&apos;t load your staked $WIG, so calling is paused to protect your boost. Retrying.</Notice>
+          {publicKey && !holding && (boostQuery.isError || holdingQuery.isError) && (
+            <Notice error>Couldn&apos;t load your $WIG, so calling is paused to protect your boost. Retrying.</Notice>
           )}
           {send.isError && <Notice error>{send.error.message}</Notice>}
         </>

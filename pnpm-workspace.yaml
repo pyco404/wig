@@ -5,6 +5,7 @@ packages:
   - app
 # None of these need their install scripts: they fall back to prebuilt or pure JS code.
 allowBuilds:
+  "@reown/appkit": false
   bigint-buffer: false
   bufferutil: false
   esbuild: false

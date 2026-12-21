@@ -1,5 +1,4 @@
 "use client";
-import { useWallet } from "@solana/wallet-adapter-react";
 import { DURATIONS } from "@wig/client";
 import { useMemo, useState } from "react";
 import { CallPanel } from "@/components/call-panel";
@@ -9,9 +8,10 @@ import { TokenList } from "@/components/token-list";
 import { TokenPanel } from "@/components/token-panel";
 import { Empty } from "@/components/ui";
 import { useRounds, useTokens } from "@/lib/chain";
+import { useSession } from "@/lib/session";
 
 export default function RoundsPage() {
-  const { publicKey } = useWallet();
+  const { publicKey } = useSession();
   const { data, isPending, isError } = useRounds();
   const rounds = useMemo(() => data ?? [], [data]);
   const [picked, setPicked] = useState<string | null>(null);

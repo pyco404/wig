@@ -1,26 +1,30 @@
 "use client";
-import { useWallet } from "@solana/wallet-adapter-react";
-import { useWalletModal } from "@solana/wallet-adapter-react-ui";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useBoost } from "@/lib/chain";
 import { short, units } from "@/lib/format";
+import { useSession } from "@/lib/session";
 import { Wig } from "./ui";
 
 const NAV = [["/", "Rounds"], ["/leaderboard", "Leaderboard"], ["/calls", "My calls"], ["/boost", "$WIG Boost"]] as const;
 
-export function ConnectButton({ className = "" }: { className?: string }) {
-  const { publicKey, disconnect, connecting } = useWallet();
-  const { setVisible } = useWalletModal();
-  return publicKey ? (
-    <button onClick={() => disconnect()} title={`${publicKey.toBase58()} (click to disconnect)`} aria-label={`Disconnect ${short(publicKey.toBase58())}`}
-      className={`btn num border border-line bg-panel text-sm hover:border-muted ${className}`}>
-      {short(publicKey.toBase58())}
-    </button>
-  ) : (
-    <button onClick={() => setVisible(true)} disabled={connecting}
-      className={`btn bg-accent font-semibold text-bg hover:bg-accent/90 ${className}`}>
-      {connecting ? "Connecting…" : "Connect wallet"}
+export function SignInButton({ className = "" }: { className?: string }) {
+  const { publicKey, kind, busy, embedded, openSignIn, signOut } = useSession();
+  const chip = `btn num border border-line bg-panel text-sm hover:border-muted ${className}`;
+  if (publicKey) {
+    const key = publicKey.toBase58();
+    return kind === "embedded" ? (
+      <Link href="/wallet" title={key} aria-label={`Wallet ${short(key)}`} className={chip}>{short(key)}</Link>
+    ) : (
+      <button onClick={() => signOut()} title={`${key} (click to sign out)`} aria-label={`Sign out ${short(key)}`} className={chip}>{short(key)}</button>
+    );
+  }
+  if (embedded?.loggedIn && embedded.error) {
+    return <button onClick={embedded.retry} title={embedded.error} className={chip}>Retry wallet setup</button>;
+  }
+  return (
+    <button onClick={openSignIn} disabled={busy} className={`btn bg-accent font-semibold text-bg hover:bg-accent/90 ${className}`}>
+      {busy ? "Signing in…" : "Sign in"}
     </button>
   );
 }
@@ -50,7 +54,7 @@ export function Header() {
               {!boost ? "–" : <><span className="hidden sm:inline"><Wig raw={boost.pot} compact /></span><span className="sm:hidden">{units(boost.pot, boost.wigDecimals, true)}</span></>}
             </span>
           </Link>
-          <ConnectButton />
+          <SignInButton />
         </div>
       </div>
     </header>

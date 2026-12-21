@@ -1,19 +1,20 @@
 "use client";
-import { useWallet } from "@solana/wallet-adapter-react";
+import { createAssociatedTokenAccountIdempotentInstruction } from "@solana/spl-token";
 import { PublicKey } from "@solana/web3.js";
-import { DURATION_LABELS } from "@wig/client";
+import { DURATION_LABELS, wigAta } from "@wig/client";
 import { useMemo } from "react";
-import { ConnectButton } from "@/components/header";
+import { SignInButton } from "@/components/header";
 import { Avatar, Empty, Notice, Page, SideTag, Wig } from "@/components/ui";
-import { useBoost, useNow, usePositions, useProgram, useRounds, useSend, useTokens, useStake } from "@/lib/chain";
+import { useBoost, useHolding, useNow, usePositions, useProgram, useRounds, useSend, useTokens } from "@/lib/chain";
 import { sol, span } from "@/lib/format";
 import { boostPayout, isFinal, profit, winner } from "@/lib/game";
 import type { Epoch, Position, Round, Token } from "@/lib/types";
+import { useSession } from "@/lib/session";
 
 function Row({ p, r, token, epoch }: { p: Position; r?: Round; token?: Token; epoch?: Epoch }) {
-  const { publicKey } = useWallet();
+  const { publicKey } = useSession();
   const { ix } = useProgram();
-  const stake = useStake().data;
+  const holding = useHolding().data;
   const pool = useBoost().data;
   const now = useNow();
   const send = useSend();
@@ -21,8 +22,8 @@ function Row({ p, r, token, epoch }: { p: Position; r?: Round; token?: Token; ep
   const canClaim = !!r && isFinal(r) && !p.claimed && p.stake + (net ?? 0n) > 0n;
   const won = r ? winner(r) === p.side : p.boostEpoch !== null;
   const boostOpen = won && !p.boostClaimed && p.eligible > 0n && !!epoch?.funded && !epoch.expired && now <= epoch.claimDeadline;
-  const backed = stake && stake.value < p.eligible ? stake.value : p.eligible;
-  const room = (pool?.cap ?? 0n) - (epoch ? stake?.received.get(epoch.id) ?? 0n : 0n);
+  const backed = holding && holding.value < p.eligible ? holding.value : p.eligible;
+  const room = (pool?.cap ?? 0n) - (epoch ? holding?.received.get(epoch.id) ?? 0n : 0n);
   const boost = boostOpen && pool
     ? boostPayout({ eligible: backed, total: epoch.totalAtRisk, pot: epoch.pot, room, wigPrice: pool.wigPriceRaw, decimals: pool.wigDecimals })
     : 0n;
@@ -31,6 +32,14 @@ function Row({ p, r, token, epoch }: { p: Position; r?: Round; token?: Token; ep
     : r.status === "locked" ? (now < r.endTs ? `Ends in ${span(r.endTs - now)}` : "Settling…")
     : r.status === "flat" ? "Flat · refunded" : r.status === "cancelled" ? "Cancelled · refunded" : won ? "Won" : "Lost";
   const key = new PublicKey(p.round);
+  const claimBoost = () => {
+    const { mint, tokenProgram } = holding!;
+    send.mutate([
+      // The wallet may have sold everything and closed its $WIG account.
+      Promise.resolve(createAssociatedTokenAccountIdempotentInstruction(publicKey!, wigAta(mint, publicKey!, tokenProgram), publicKey!, mint, tokenProgram)),
+      ix.claimBoost(publicKey!, key, epoch!.id, mint, tokenProgram),
+    ]);
+  };
   return (
     <li className="flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-line py-4 first:border-0">
       <div className="flex min-w-44 flex-1 items-center gap-3">
@@ -48,16 +57,16 @@ function Row({ p, r, token, epoch }: { p: Position; r?: Round; token?: Token; ep
       </p>
       <div className="flex min-w-40 justify-end">
         {canClaim ? (
-          <button onClick={() => send.mutate([ix.claim(publicKey!, key, stake?.exists ?? false)])} disabled={send.isPending || !stake} className="btn bg-accent font-semibold text-bg">
+          <button onClick={() => send.mutate([ix.claim(publicKey!, key, holding?.exists ?? false)])} disabled={send.isPending || !holding} className="btn bg-accent font-semibold text-bg">
             {send.isPending ? "Claiming…" : `Claim ${sol(p.stake + net!)} SOL`}
           </button>
         ) : boost > 0n ? (
-          <button onClick={() => send.mutate([ix.claimBoost(publicKey!, key, epoch!.id, stake!.mint, stake!.tokenProgram)])} disabled={send.isPending}
+          <button onClick={() => claimBoost()} disabled={send.isPending}
             className="btn border border-accent font-semibold text-accent">
             {send.isPending ? "Claiming…" : <span>Claim&nbsp;<Wig raw={boost} plus compact /></span>}
           </button>
         ) : p.claimed ? (
-          <span className="text-sm text-muted">{boostOpen ? (room > 0n ? "Stake $WIG to claim boost" : "Boost limit reached") : won && p.eligible > 0n && !p.boostClaimed && !epoch?.funded ? "Boost after epoch ends" : "Claimed"}</span>
+          <span className="text-sm text-muted">{boostOpen ? (room > 0n ? "Hold $WIG for 24h to claim boost" : "Boost limit reached") : won && p.eligible > 0n && !p.boostClaimed && !epoch?.funded ? "Boost after epoch ends" : "Claimed"}</span>
         ) : null}
       </div>
       {send.isError && <div className="w-full"><Notice error>{send.error.message}</Notice></div>}
@@ -66,7 +75,7 @@ function Row({ p, r, token, epoch }: { p: Position; r?: Round; token?: Token; ep
 }
 
 export default function CallsPage() {
-  const { publicKey } = useWallet();
+  const { publicKey } = useSession();
   const rounds = useRounds().data;
   const positions = usePositions(publicKey ? { user: publicKey.toBase58() } : null);
   const boost = useBoost().data;
@@ -75,10 +84,10 @@ export default function CallsPage() {
   const { data: tokens } = useTokens(mints);
   const rows = [...(positions.data ?? [])].sort((a, b) => b.placedTs - a.placedTs);
   return (
-    <Page title="My calls" intro="Every call you've made. Claim payouts when a round settles, and boost within 7 days of its epoch being funded. Boost is paid in $WIG, straight into your stake.">
+    <Page title="My calls" intro="Every call you've made. Claim payouts when a round settles, and boost within 7 days of its epoch being funded. Boost is paid in $WIG, to your wallet.">
       <section className="panel px-4">
         {!publicKey ? (
-          <div className="flex flex-col items-center py-8"><Empty>Connect the wallet you call with.</Empty><ConnectButton /></div>
+          <div className="flex flex-col items-center py-8"><Empty>Sign in to see your calls.</Empty><SignInButton /></div>
         ) : rows.length && rounds ? (
           <ul>{rows.map((p) => {
             const r = byKey.get(p.round);

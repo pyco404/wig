@@ -1,5 +1,5 @@
 "use client";
-import { useConnection, useWallet } from "@solana/wallet-adapter-react";
+import { useConnection } from "@solana/wallet-adapter-react";
 import { PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -7,6 +7,7 @@ import {
   type EpochAccount, type PositionAccount, type RoundAccount, type SideName, type StatusName,
 } from "@wig/client";
 import { useEffect, useMemo, useState } from "react";
+import { useSession } from "./session";
 import type { Epoch, Position, Round, Token } from "./types";
 
 type BNish = { toString(): string };
@@ -95,37 +96,34 @@ export function useBoost() {
   });
 }
 
-/** The connected wallet's $WIG: in the wallet, staked, in cooldown, and what staking is worth as boost capacity. */
-export function useStake() {
-  const { publicKey } = useWallet();
+/** The signed-in wallet's $WIG: its balance now, its 24h low, and what that is worth as boost capacity. */
+export function useHolding() {
+  const { publicKey } = useSession();
   const { connection, program } = useProgram();
   const boost = useBoost().data;
   return useQuery({
-    queryKey: ["stake", publicKey?.toBase58(), boost?.wigMint, boost?.wigPriceRaw.toString()],
+    queryKey: ["holding", publicKey?.toBase58(), boost?.wigMint, boost?.wigPriceRaw.toString()],
     enabled: !!publicKey && !!boost,
     queryFn: async () => {
       const mint = new PublicKey(boost!.wigMint);
-      const [held, stake, mintInfo, claims] = await Promise.all([
+      const [held, holding, mintInfo, claims] = await Promise.all([
         findWigAccount(connection, mint, publicKey!),
-        program.account.userStake.fetchNullable(pda.stake(publicKey!)),
+        program.account.holding.fetchNullable(pda.holding(publicKey!)),
         connection.getAccountInfo(mint),
         program.account.boostClaim.all([{ memcmp: { offset: 8, bytes: publicKey!.toBase58() } }]),
       ]);
-      const unit = 10n ** BigInt(boost!.wigDecimals);
-      const staked = stake ? big(stake.amount) : 0n;
-      const used = stake ? big(stake.capacityUsed) : 0n;
-      const value = wigValue(staked, boost!.wigPriceRaw, boost!.wigDecimals);
+      const low = holding ? big(holding.amount) : 0n;
+      const used = holding ? big(holding.capacityUsed) : 0n;
+      const value = wigValue(low, boost!.wigPriceRaw, boost!.wigDecimals);
       return {
         mint,
         tokenProgram: mintInfo!.owner,
-        unit,
-        /** Whether the on-chain stake account exists. */
-        exists: stake !== null,
-        /** Raw $WIG amounts. */
+        /** Whether the keeper has posted a holding account for this wallet. */
+        exists: holding !== null,
+        /** Raw $WIG in the wallet now. */
         wallet: held?.amount ?? 0n,
-        staked,
-        pending: stake ? big(stake.pending) : 0n,
-        unlockTs: stake ? n(stake.unlockTs) : 0,
+        /** Raw $WIG that counts: the lowest balance over the last 24 hours. */
+        low,
         /** Lamports. */
         value,
         used,
@@ -139,7 +137,7 @@ export function useStake() {
 }
 
 export function useBalance() {
-  const { publicKey } = useWallet();
+  const { publicKey } = useSession();
   const { connection } = useProgram();
   return useQuery({
     queryKey: ["balance", publicKey?.toBase58()],
@@ -193,6 +191,7 @@ function explain(e: unknown, logs: string[] = []): string {
   const known = code !== null && idl.errors.find((x) => x.code === parseInt(code, 16));
   if (known) return `${known.msg}.`;
   if (/reject|denied|cancel/i.test(text)) return "You cancelled the transaction in your wallet.";
+  if (/InsufficientFundsForRent|insufficient funds for rent/i.test(text)) return "That would leave too little SOL in the wallet. Leave at least 0.0009 SOL, or nothing.";
   if (/insufficient|debit an account/i.test(text)) return "Not enough SOL for this and the network fee.";
   if (/already in use/i.test(text)) return "You already have a call in this round.";
   if (/block height exceeded|expired/i.test(text)) return "The network was too slow and the transaction expired. Try again.";
@@ -202,18 +201,18 @@ function explain(e: unknown, logs: string[] = []): string {
 /** Builds, simulates, sends and confirms a transaction, then refreshes on-chain data. */
 export function useSend() {
   const { connection } = useConnection();
-  const { publicKey, sendTransaction } = useWallet();
+  const { publicKey, send } = useSession();
   const client = useQueryClient();
   return useMutation({
     mutationFn: async (ixs: Promise<TransactionInstruction>[]) => {
-      if (!publicKey) throw new Error("Connect a wallet first.");
+      if (!publicKey) throw new Error("Sign in first.");
       const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
       const tx = new Transaction({ feePayer: publicKey, blockhash, lastValidBlockHeight }).add(...(await Promise.all(ixs)));
       // Simulating first turns program errors into a readable message before the wallet opens.
       const sim = await connection.simulateTransaction(tx);
       if (sim.value.err) throw new Error(explain(JSON.stringify(sim.value.err), sim.value.logs ?? []));
       try {
-        const signature = await sendTransaction(tx, connection);
+        const signature = await send(tx);
         const { value } = await connection.confirmTransaction({ signature, blockhash, lastValidBlockHeight }, "confirmed");
         if (value.err) throw new Error(JSON.stringify(value.err));
         return signature;
@@ -222,6 +221,6 @@ export function useSend() {
       }
     },
     onSettled: () =>
-      Promise.all(["rounds", "positions", "boost", "stake", "balance"].map((k) => client.invalidateQueries({ queryKey: [k] }))),
+      Promise.all(["rounds", "positions", "boost", "holding", "balance"].map((k) => client.invalidateQueries({ queryKey: [k] }))),
   });
 }
