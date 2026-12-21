@@ -12,3 +12,6 @@ keys/
 *.tsbuildinfo
 next-env.d.ts
 e2e/shots/
+*.log
+*.db
+*.db-*
