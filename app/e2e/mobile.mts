@@ -63,6 +63,7 @@ async function open(width: number, height: number, fake: Fake = {}) {
         d.writeBigUInt64LE(state.down ?? 0n, 161);
         d.writeUInt32LE(state.up ? 2 : 0, 185);
         d.writeUInt32LE(state.down ? 1 : 0, 189);
+        d.writeUInt16LE(10_000, 201); // the most is won at +100%
         d.writeUInt16LE(100, 216); // 1% fee; boost_epoch is None at 213
         r.account.data[0] = d.toString("base64");
       }
@@ -148,7 +149,7 @@ async function layout(width: number, height: number) {
   await shot("tokens");
   await clearOfBars(page, ".mobile-bar nav");
   assert((await overflow(page)) <= 0, "the token page overflows sideways");
-  const name = (await rows.nth(5).locator("button span span").first().innerText()).trim();
+  const name = (await rows.nth(5).locator("button span.font-medium").innerText()).trim().replace(/^\$/, "");
   await rows.nth(5).getByRole("button").tap();
   await page.waitForURL("**/#token");
   const title = page.getByRole("heading", { level: 1 });
@@ -159,9 +160,9 @@ async function layout(width: number, height: number) {
 
 async function pools(width: number, height: number) {
   const { page } = await open(width, height, { up: 2n * SOL + SOL / 2n, down: 3n * SOL / 4n, callers: "ok" });
-  await round(page).getByText(/Down pays/).waitFor();
+  await round(page).getByText(/Down pays up to/).waitFor();
   // 2.5 / 0.75 is 3.33 before the fee.
-  assert.match(await round(page).locator("dl").innerText(), /Down pays \+3\.3 SOL/);
+  assert.match(await round(page).locator("dl").innerText(), /Down pays up to \+3\.3 SOL/);
   assert.equal(await round(page).locator("tbody tr").count(), 3);
   assert((await overflow(page)) <= 0, "overflows sideways with callers");
   await round(page).evaluate((e) => scrollTo(0, e.getBoundingClientRect().top + scrollY - 16));
@@ -172,6 +173,15 @@ async function pools(width: number, height: number) {
   await sheet.getByRole("button", { name: "50%" }).tap();
   // 0.5 * 2.5 / (0.75 + 0.5) is 1 SOL before the fee.
   await sheet.getByText("+0.99 SOL").waitFor();
+  // ln(0.75) / ln(0.5) is 0.415.
+  const terms = (await sheet.locator("dl").innerText()).replace(/\s+/g, " ");
+  assert.match(terms, /At -25% \+0\.411 SOL At cap \(-50%\) \+0\.99 SOL/);
+  await sheet.getByRole("button", { name: "↑ Up" }).tap();
+  await sheet.getByText(/At cap \(\+100%\)/).waitFor();
+  assert.match((await sheet.locator("dl").innerText()).replace(/\s+/g, " "), /At \+25% /);
+  await sheet.getByRole("button", { name: "↓ Down" }).tap();
+  await sheet.getByText("The further it goes, the more you win.").waitFor();
+  await sheet.getByText("Max win at +100% / -50%").waitFor();
   await sheet.getByText("1% of winnings goes to the $WIG boost pot").waitFor();
   await page.screenshot({ path: `${out}/mobile-${width}-fee.png` });
   await page.close();
@@ -187,7 +197,7 @@ async function tabs(width: number, height: number) {
   const { page } = await open(width, height, { callers: "ok" });
   const group = page.getByRole("group", { name: "Token type" });
   const tab = (name: string) => group.getByRole("button", { name });
-  const names = () => page.locator('section:has(input[type="search"]) li:visible button span.font-medium').allInnerTexts();
+  const names = () => page.locator('section:has(input[type="search"]) li:visible button span.font-medium').allInnerTexts().then((all) => all.map((n) => n.replace(/^\$/, "")));
   const current = async (name: string) => assert.equal(await tab(name).getAttribute("aria-pressed"), "true", `${name} isn't selected`);
   await current("New");
   const fresh = await names();
@@ -209,7 +219,7 @@ async function tabs(width: number, height: number) {
   assert((await overflow(page)) <= 0, "tabs overflow sideways");
   // Searching looks through every tab.
   await page.getByRole("searchbox").first().fill("SOL");
-  await page.locator("li:visible").getByText("SOL", { exact: true }).waitFor();
+  await page.locator("li:visible").getByText("$SOL", { exact: true }).waitFor();
   await tab("Established").click();
   assert.equal(await page.getByRole("searchbox").first().inputValue(), "");
   if (width < 1280) {
@@ -220,6 +230,69 @@ async function tabs(width: number, height: number) {
     await page.waitForURL("**/?tab=established#token");
     await current("Established");
   }
+  await page.close();
+}
+
+/** Each kind of token offers its own expiries, and the chosen one is kept where it exists. */
+async function expiries(width: number, height: number) {
+  const { page } = await open(width, height, { callers: "ok" });
+  const tabs = page.getByRole("group", { name: "Expiry" }).getByRole("button");
+  const chosen = page.getByRole("group", { name: "Expiry" }).locator('[aria-pressed="true"]');
+  for (const [tab, wanted] of [["Majors", "1h 4h 24h 7d"], ["Established", "1h 4h 24h"], ["New", "15m 1h 4h"]]) {
+    await page.getByRole("group", { name: "Token type" }).getByRole("button", { name: tab }).click();
+    await page.waitForFunction((w) => [...document.querySelectorAll('[aria-label="Expiry"] button')].map((b) => b.textContent).join(" ") === w, wanted, { timeout: 15_000 })
+      .catch(async () => assert.fail(`${tab}: ${await tabs.allInnerTexts()}`));
+    assert.equal(await chosen.innerText(), "4h", `${tab} fell back to the wrong expiry`);
+    await tabs.last().click();
+    if (tab !== "New") assert.notEqual(await chosen.innerText(), "4h");
+    await page.screenshot({ path: `${out}/expiry-${tab.toLowerCase()}-${width}.png` });
+  }
+  assert((await overflow(page)) <= 0, "expiry tabs overflow sideways");
+}
+
+/** Launchpad chips combine with the tabs, live in the URL, and every row and round says where the token came from. */
+async function launchpads(width: number, height: number) {
+  const { page } = await open(width, height, { callers: "ok" });
+  await page.goto("http://localhost:3000/?tab=established");
+  const chips = page.getByRole("group", { name: "Launchpad" });
+  await chips.waitFor({ timeout: 30_000 });
+  const labels = await chips.getByRole("button").allInnerTexts();
+  assert(labels[0] === "All" && labels.length > 2, `chips: ${labels}`);
+  assert.equal(await chips.getByRole("button", { name: "All" }).getAttribute("aria-pressed"), "true");
+  const label = labels.find((l) => l !== "All" && l !== "Other")!;
+  await chips.getByRole("button", { name: label, exact: true }).click();
+  await page.waitForURL(/\?tab=established&launchpad=[a-z-]+$/);
+  // The URL changes just before the list does.
+  await chips.locator('[aria-pressed="true"]').getByText(label, { exact: true }).waitFor();
+  const rows = page.locator('section:has(input[type="search"]) li:visible');
+  for (const text of await rows.allInnerTexts()) assert.match(text, new RegExp(`${label.replaceAll(".", "\\.")}\\s*· [\\s\\S]*paired with \\S+ · \\$`));
+  const cut = await rows.locator(".pair").evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.textContent));
+  assert.deepEqual(cut, [], "the pair is cut off");
+  const origin = round(page).getByText(`Launched on ${label}`);
+  await origin.waitFor();
+  assert.match(await round(page).innerText(), /paired with \S+/);
+  // Icons that never load at their full size time out here.
+  await page.waitForFunction(() => [...document.querySelectorAll<HTMLImageElement>('img[src^="/launchpads/"]')].every((i) => i.naturalWidth === 48), null, { timeout: 10_000 });
+  await page.screenshot({ path: `${out}/pads-${width}.png` });
+  await round(page).evaluate((e) => scrollTo(0, e.getBoundingClientRect().top + scrollY - 16));
+  await page.screenshot({ path: `${out}/pads-${width}-round.png` });
+  assert((await overflow(page)) <= 0, "chips overflow sideways");
+  assert((await smallest(page)) >= 12, "text under 12px");
+  await page.reload();
+  await chips.waitFor({ timeout: 30_000 });
+  assert.equal(await chips.getByRole("button", { name: label, exact: true }).getAttribute("aria-pressed"), "true", "a reload forgot the launchpad");
+  // Another tab starts unfiltered, and majors have no launchpads.
+  await page.getByRole("group", { name: "Token type" }).getByRole("button", { name: "Majors" }).click();
+  await page.waitForURL("**/?tab=majors");
+  await page.locator("li:visible").getByText("$SOL", { exact: true }).waitFor();
+  assert.equal(await chips.count(), 0);
+  assert.equal(await rows.getByText(/paired with/).count(), 0);
+  await round(page).getByText(/\$SOL · /).first().waitFor();
+  assert.equal(await round(page).getByText(/Launched on|paired with/i).count(), 0);
+  await page.goto("http://localhost:3000/tokens?tab=established&launchpad=nonsense");
+  await page.getByText("Nothing here right now").waitFor({ timeout: 30_000 });
+  await chips.getByRole("button", { name: "All" }).click();
+  await page.getByRole("listitem").nth(5).waitFor();
   await page.close();
 }
 
@@ -242,7 +315,8 @@ async function failure(callers: "busy" | "hang") {
 }
 
 try {
-  const results = await Promise.allSettled([layout(375, 667), layout(390, 844), pools(375, 667), pools(390, 844), failure("busy"), failure("hang"), tabs(375, 667), tabs(390, 844), tabs(1280, 900)]);
+  const results = await Promise.allSettled([layout(375, 667), layout(390, 844), pools(375, 667), pools(390, 844), failure("busy"), failure("hang"), tabs(375, 667), tabs(390, 844), tabs(1280, 900)]
+    .concat([launchpads(375, 667), launchpads(390, 844), launchpads(1280, 900), expiries(375, 667), expiries(1280, 900)]));
   const failed = results.filter((r) => r.status === "rejected");
   for (const f of failed) console.error(f.reason);
   assert.equal(failed.length, 0);

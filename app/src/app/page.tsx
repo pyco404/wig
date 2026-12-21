@@ -1,5 +1,5 @@
 "use client";
-import { DURATIONS } from "@wig/client";
+import { HOUR } from "@wig/client";
 import { Suspense, useMemo, useState } from "react";
 import { CallSlip } from "@/components/call-slip";
 import { RoundPanel } from "@/components/round-panel";
@@ -8,8 +8,9 @@ import { TokenList } from "@/components/token-list";
 import { TokenPanel } from "@/components/token-panel";
 import { Empty } from "@/components/ui";
 import { listable, running, useRounds, useTokens } from "@/lib/chain";
+import { expiriesOf } from "@/lib/game";
 import { useSession } from "@/lib/session";
-import { inTab, useTab } from "@/lib/tabs";
+import { matching, useFilter } from "@/lib/tabs";
 import { useTokenPick } from "@/lib/token-pick";
 
 /** The tab comes from the URL, which isn't known while prerendering. */
@@ -22,25 +23,29 @@ function Rounds() {
   const { data, isPending, isError } = useRounds();
   const rounds = useMemo(() => data ?? [], [data]);
   const { picked, pick: setPicked } = useTokenPick();
-  const [duration, setDuration] = useState<number>(DURATIONS[1]);
+  const [wantedDuration, setDuration] = useState(4 * HOUR);
 
   const listed = useMemo(() => running(rounds), [rounds]);
   const wanted = useMemo(
     () => [...listed, ...settledRounds(rounds).map((r) => r.mint), ...(picked ? [picked] : [])], [listed, rounds, picked]);
   const { data: tokens, isLoading } = useTokens(wanted);
-  const [category, setCategory] = useTab();
-  const shown = useMemo(() => listable(listed, tokens), [listed, tokens]);
-  // Until someone picks a token, show the tab's first. Remembered, so a newer token joining the list can't swap the
+  const [filter, setFilter] = useFilter();
+  const view = `${filter.tab}/${filter.launchpad ?? ""}`;
+  const shown = useMemo(() => listable(rounds, tokens), [rounds, tokens]);
+  // Until someone picks a token, show the list's first. Remembered, so a newer token joining the list can't swap the
   // round under a call that's being filled in.
-  const [first, setFirst] = useState<{ category: string; mint: string } | null>(null);
+  const [first, setFirst] = useState<{ view: string; mint: string } | null>(null);
   const loading = isPending || isLoading;
-  if (!loading && (first?.category !== category || !shown.includes(first.mint))) {
-    const mint = inTab(shown, tokens, category)[0] ?? shown[0];
-    if (mint && (first?.mint !== mint || first.category !== category)) setFirst({ category, mint });
+  if (!loading && (first?.view !== view || !shown.includes(first.mint))) {
+    const mint = matching(shown, tokens, filter)[0] ?? shown[0];
+    if (mint && (first?.mint !== mint || first.view !== view)) setFirst({ view, mint });
   }
   const mint = picked ?? first?.mint ?? null;
   const token = mint ? tokens?.get(mint) : undefined;
   const symbol = token?.symbol ?? (mint ? `${mint.slice(0, 6)}…` : "");
+
+  // Kinds of tokens have different expiries. All have 4h.
+  const duration = expiriesOf(token).includes(wantedDuration) ? wantedDuration : 4 * HOUR;
 
   // One round takes calls while earlier ones run to their end. Live rounds are listed soonest to end first.
   const { open, live } = useMemo(() => {
@@ -76,13 +81,13 @@ function Rounds() {
 
   return (
     <main className="mx-auto max-w-[1500px] space-y-4 p-4">
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[240px_minmax(0,1fr)_300px] 2xl:grid-cols-[280px_minmax(0,1fr)_340px]">
-        <TokenList mints={shown} tokens={tokens} rounds={rounds} selected={mint} onSelect={choose} tab={category} onTab={setCategory} loading={loading} failed={isError} className="lg:col-span-2 xl:col-span-1" />
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[256px_minmax(0,1fr)_300px] 2xl:grid-cols-[280px_minmax(0,1fr)_340px]">
+        <TokenList mints={shown} tokens={tokens} rounds={rounds} selected={mint} onSelect={choose} filter={filter} onFilter={setFilter} loading={loading} failed={isError} className="lg:col-span-2 xl:col-span-1" />
         <div className="space-y-4">
           {mint ? (
             <>
               <TokenPanel mint={mint} token={token} round={round} duration={duration} onDuration={(d) => pick({ duration: d })} />
-              <RoundPanel round={round} symbol={symbol} duration={duration} me={publicKey?.toBase58() ?? null}
+              <RoundPanel round={round} token={token} symbol={symbol} duration={duration} me={publicKey?.toBase58() ?? null}
                 tab={tab} onTab={setTab} live={live} onLive={setLiveKey} />
             </>
           ) : (

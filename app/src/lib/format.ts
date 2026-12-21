@@ -44,6 +44,12 @@ export const compactUsd = (n: number | null) =>
 export const pct = (n: number | null, digits = 1) =>
   n === null ? "–" : `${n > 0 ? "+" : ""}${n.toLocaleString("en-US", { maximumFractionDigits: digits })}%`;
 
+/** A move factor as a percentage: "9%", "0.4%", "100%". */
+export const share = (factor: bigint) => {
+  const n = Number(factor) / 1e10;
+  return n > 0 && n < 0.1 ? "<0.1%" : `${n.toLocaleString("en-US", { maximumFractionDigits: n < 10 ? 1 : 0 })}%`;
+};
+
 /** The two largest units: "3d 4h", "12m 05s". */
 export function span(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));

@@ -3,20 +3,25 @@ import { useState, type ReactNode } from "react";
 import { wigValue, type SideName } from "@wig/client";
 import { useBoost } from "@/lib/chain";
 import { sol, units } from "@/lib/format";
-import type { Token } from "@/lib/types";
+import type { Launchpad, Token } from "@/lib/types";
 
 export function Avatar({ token, size = 36 }: { token?: Token; size?: number }) {
   const [broken, setBroken] = useState<string | null>(null);
   const style = { width: size, height: size };
   return token?.icon && broken !== token.icon ? (
     // eslint-disable-next-line @next/next/no-img-element -- icons come from arbitrary hosts
-    <img src={token.icon} alt="" style={style} onError={() => setBroken(token.icon)} className="shrink-0 rounded-full bg-line object-cover" />
+    <img key={token.icon} src={token.icon} alt="" style={style} onError={() => setBroken(token.icon)} className="shrink-0 rounded-full bg-line object-cover" />
   ) : (
     <span aria-hidden style={style} className="grid shrink-0 place-items-center rounded-full bg-line font-head text-sm font-bold text-muted">
       {token?.symbol[0]?.toUpperCase() ?? "?"}
     </span>
   );
 }
+
+export const PadIcon = ({ pad }: { pad: Launchpad }) => (
+  // eslint-disable-next-line @next/next/no-img-element -- a small static PNG
+  <img src={pad.icon} alt="" width={16} height={16} className="size-4 shrink-0 rounded" />
+);
 
 export const SideTag = ({ side }: { side: SideName }) => (
   <span className="inline-flex items-center gap-1.5">

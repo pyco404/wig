@@ -1,22 +1,37 @@
 "use client";
-import { DURATION_LABELS } from "@wig/client";
+import { durationLabel } from "@wig/client";
 import { useNow, usePositions } from "@/lib/chain";
-import { short, sol, span, usd } from "@/lib/format";
-import type { Round } from "@/lib/types";
-import { Empty, SideTag } from "./ui";
+import { pct, short, sol, span, usd } from "@/lib/format";
+import { capMoves } from "@/lib/game";
+import type { Round, Token } from "@/lib/types";
+import { Empty, PadIcon, SideTag } from "./ui";
 
-/** What one SOL at risk wins, after the win fee. */
+/** The most one SOL at risk can win, after the win fee. */
 const perSol = (mine: bigint, theirs: bigint, feeBps: number) => (mine === 0n ? null : (Number(theirs) / Number(mine)) * (1 - feeBps / 10_000));
 
 type Tab = "open" | "live";
 
-export function RoundPanel({ round, symbol, duration, me, tab, onTab, live, onLive }: {
-  round: Round | null; symbol: string; duration: number; me: string | null;
+/** "Launched on StonkFun · paired with NVDAx" */
+function Origin({ token }: { token?: Token }) {
+  if (!token?.launchpad) return null;
+  const { launchpad: pad, quote } = token;
+  const known = pad.slug !== "other";
+  return (
+    <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-sm text-muted">
+      {known && <><PadIcon pad={pad} /><span>Launched on <a href={pad.url} target="_blank" rel="noreferrer" className="text-ink underline decoration-line underline-offset-4 hover:decoration-ink">{pad.name}</a></span></>}
+      {known && quote && <span aria-hidden>·</span>}
+      {quote && <span>{known ? "paired" : "Paired"} with <span className="text-ink">{quote.symbol}</span></span>}
+    </p>
+  );
+}
+
+export function RoundPanel({ round, token, symbol, duration, me, tab, onTab, live, onLive }: {
+  round: Round | null; token?: Token; symbol: string; duration: number; me: string | null;
   tab: Tab; onTab: (t: Tab) => void; live: Round[]; onLive: (key: string) => void;
 }) {
   const now = useNow();
   const callers = usePositions(round && round.count.up + round.count.down > 0 ? { round: round.key } : null);
-  const title = `$${symbol} · ${DURATION_LABELS[duration]} round`;
+  const title = `$${symbol} · ${durationLabel(duration)} round`;
   const tabs = (
     <div className="mb-4 space-y-3">
       <div role="group" aria-label="Rounds to show" className="flex gap-2">
@@ -44,6 +59,7 @@ export function RoundPanel({ round, symbol, duration, me, tab, onTab, live, onLi
       <section aria-labelledby="round" className="panel p-4 sm:p-5">
         {tabs}
         <h2 id="round" className="text-lg font-bold">{title}</h2>
+        <Origin token={token} />
         <Empty>
           {tab === "live" ? "No live rounds. A round goes live when its calls close with both sides called."
             : "No round is taking calls for this token and expiry. Pick another expiry, or a token from the list."}
@@ -60,6 +76,7 @@ export function RoundPanel({ round, symbol, duration, me, tab, onTab, live, onLi
   // A refresh after a failure counts as pending again, so isError alone would flip back to "loading" for good.
   const failed = !callers.data && (callers.errorUpdateCount > 0 || callers.failureCount > 0);
   const rows = [...(callers.data ?? [])].sort((a, b) => (b.atRisk > a.atRisk ? 1 : -1));
+  const cap = round.maxMoveBps > 0 ? capMoves(round.maxMoveBps) : null;
   const [upPays, downPays] = [perSol(up, down, round.winFeeBps), perSol(down, up, round.winFeeBps)];
   return (
     <section aria-labelledby="round" className="panel p-4 sm:p-5">
@@ -67,7 +84,9 @@ export function RoundPanel({ round, symbol, duration, me, tab, onTab, live, onLi
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
         <div>
           <h2 id="round" className="text-lg font-bold">{title} <span className="num text-sm font-normal text-muted">#{round.id}</span></h2>
+          <Origin token={token} />
           <p className="text-sm text-muted">Start TWAP <span className="num text-ink">{round.startPrice ? usd(round.startPrice) : "set when calls close"}</span></p>
+          {cap && <p className="text-sm text-muted">Max win at <span className="num text-ink">{pct(cap.up)} / {pct(cap.down)}</span></p>}
         </div>
         <p className="text-sm text-muted">
           {now === 0 ? "" : left > 0 ? (
@@ -87,7 +106,7 @@ export function RoundPanel({ round, symbol, duration, me, tab, onTab, live, onLi
       {up > 0n && down > 0n && <dl className="mt-2 flex justify-between gap-4 text-xs text-muted">
         {([["Up", upPays], ["Down", downPays]] as const).map(([name, v]) => (
           <div key={name} className="last:text-right">
-            <dt className="inline">{name} pays </dt>
+            <dt className="inline">{name} pays up to </dt>
             <dd className="num inline text-ink">{v === null ? "–" : `+${v.toLocaleString("en-US", { maximumFractionDigits: 2 })} SOL`}</dd>
             <span className="hidden sm:inline"> per SOL at risk</span>
           </div>

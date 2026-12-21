@@ -1,16 +1,14 @@
 "use client";
 import { PublicKey } from "@solana/web3.js";
-import { atRiskOf, estimateWin, winFee, type SideName } from "@wig/client";
+import { atRiskOf, FACTOR_ONE, winFee, winOf, type SideName } from "@wig/client";
 import { useState } from "react";
 import { useBalance, useBoost, useNow, usePositions, useProgram, useSend, useHolding } from "@/lib/chain";
-import { parseSol, sol } from "@/lib/format";
-import { boostPayout, other, winnings } from "@/lib/game";
+import { parseSol, pct, sol } from "@/lib/format";
+import { boostPayout, boostWeight, capMoves, exampleMove, other, times, winnings } from "@/lib/game";
 import type { Round } from "@/lib/types";
 import { SignInButton } from "./sign-in-button";
 import { FeeNote, Notice, SideTag, Wig } from "./ui";
 import { useSession } from "@/lib/session";
-
-const min = (a: bigint, b: bigint) => (a < b ? a : b);
 
 export function CallPanel({ round, symbol, sheet = false }: { round: Round | null; symbol: string; sheet?: boolean }) {
   const { publicKey } = useSession();
@@ -29,21 +27,25 @@ export function CallPanel({ round, symbol, sheet = false }: { round: Round | nul
 
   const stake = parseSol(text);
   const atRisk = stake ? atRiskOf(stake, risk) : 0n;
-  const gross = round ? estimateWin(atRisk, round.atRisk[side], round.atRisk[other(side)]) : 0n;
-  const win = gross - winFee(gross, round?.winFeeBps ?? 0);
-  // Assumes this round settles in the current epoch, with nothing else added before then.
-  const eligible = min(atRisk, holding?.free ?? 0n);
-  const counted = (boost?.epoch.totalAtRisk ?? 0n) + (round ? round.atRisk.up + round.atRisk.down : 0n) + atRisk;
-  const boostEst = boost
-    ? boostPayout({ eligible, total: counted, pot: boost.pot, room: boost.cap, wigPrice: boost.wigPriceRaw, decimals: boost.wigDecimals })
+  /** After the fee, with this call added and nothing else changed. */
+  const grossAt = (factor: bigint) => (round ? winOf(atRisk, round.atRisk[side] + atRisk, round.atRisk[other(side)], factor) : 0n);
+  const winAt = (factor: bigint) => grossAt(factor) - winFee(grossAt(factor), round?.winFeeBps ?? 0);
+  const cap = round?.maxMoveBps ? capMoves(round.maxMoveBps) : null;
+  const example = cap && exampleMove(round!.maxMoveBps, side);
+  // At the cap, assuming this round settles in the current epoch with nothing else added before then.
+  const multiplier = holding?.multiplier ?? 100;
+  const held = holding && holding.low > 0n;
+  const counted = round && held ? winOf(round.weight[side] + (atRisk * BigInt(multiplier)) / 100n, round.atRisk[side] + atRisk, round.atRisk[other(side)], FACTOR_ONE) : 0n;
+  const boostEst = boost && held
+    ? boostPayout({ win: grossAt(FACTOR_ONE), ratioBps: boost.ratioBps, weight: boostWeight(grossAt(FACTOR_ONE), holding.value, multiplier), total: boost.epoch.totalWeight + counted, pot: boost.pot, room: boost.cap, wigPrice: boost.wigPriceRaw, decimals: boost.wigDecimals })
     : 0n;
 
-  const open = round?.status === "open" && now < round.lockTs;
+  const open = round?.status === "open" && now < round.lockTs && round.maxMoveBps > 0;
   const tooMuch = stake !== null && balance !== undefined && stake > balance;
   const name = side === "up" ? "Up" : "Down";
   const submit = () => {
     if (!round || !publicKey || !stake || !holding) return;
-    send.mutate([ix.placeCall(publicKey, new PublicKey(round.key), side, stake, risk, holding?.exists ?? false)]);
+    send.mutate([ix.placeCall(publicKey, new PublicKey(round.key), side, stake, risk, holding.exists ? holding.mint : null)]);
   };
 
   return (
@@ -55,7 +57,7 @@ export function CallPanel({ round, symbol, sheet = false }: { round: Round | nul
             <div><dt className="text-muted">You called</dt><dd><SideTag side={mine.side} /></dd></div>
             <div><dt className="text-muted">Stake</dt><dd className="num">{sol(mine.stake)} SOL</dd></div>
             <div><dt className="text-muted">At risk</dt><dd className="num">{sol(mine.atRisk)} SOL · {mine.risk}%</dd></div>
-            <div><dt className="text-muted">If right</dt><dd className="num text-up">+{sol(winnings(mine, round!).net)} SOL</dd></div>
+            <div><dt className="text-muted">Max win{cap && <>, at <span className="num">{pct(cap[mine.side])}</span></>}</dt><dd className="num text-up">+{sol(winnings(mine, round!, FACTOR_ONE).net)} SOL</dd></div>
           </dl>
           <FeeNote bps={round?.winFeeBps} />
           <p className="text-sm text-muted">One call per wallet per round. Claim from My calls once it settles.</p>
@@ -100,14 +102,17 @@ export function CallPanel({ round, symbol, sheet = false }: { round: Round | nul
               ))}
             </div>
           </div>
+          <p className="text-sm">The further it goes, the more you win.{cap && <span className="block text-muted">Max win at <span className="num text-ink">{pct(cap.up)} / {pct(cap.down)}</span></span>}</p>
           <dl className="space-y-2.5 rounded-[10px] border border-line bg-bg p-3.5 text-sm [&>div]:flex [&>div]:justify-between [&_dd]:font-mono [&_dt]:text-muted">
             <div><dt>At risk</dt><dd>{sol(atRisk)} SOL</dd></div>
-            <div><dt>If right</dt><dd className="text-up">+{sol(win)} SOL</dd></div>
-            <div className="flex-wrap gap-x-3"><dt>+ $WIG boost (est.)</dt><dd className="ml-auto text-accent"><Wig raw={boostEst} plus compact /></dd></div>
-            <div><dt>If wrong you keep</dt><dd>{sol((stake ?? 0n) - atRisk)} SOL</dd></div>
+            {example && <div><dt>At <span className="num">{pct(example.pct, 2)}</span></dt><dd className="text-up">+{sol(winAt(example.factor))} SOL</dd></div>}
+            <div><dt>At cap{cap && <> (<span className="num">{pct(cap[side])}</span>)</>}</dt><dd className="text-up">+{sol(winAt(FACTOR_ONE))} SOL</dd></div>
+            <div className="flex-wrap gap-x-3"><dt>+ $WIG boost at cap (est.)</dt><dd className="ml-auto text-accent"><Wig raw={boostEst} plus compact /></dd></div>
+            <div><dt>If wrong you keep at least</dt><dd className="whitespace-nowrap">{sol((stake ?? 0n) - atRisk)} SOL</dd></div>
           </dl>
           <FeeNote bps={round?.winFeeBps} />
-          <p className="text-xs text-muted">Boost applies up to the $WIG you've held for 24h. Flat price or empty other side = full refund.</p>
+          {holding && <p className="text-sm">Your boost: <span className="num text-accent">{held ? times(multiplier) : "none yet"}</span>{!held && <span className="text-muted"> · hold $WIG for 24h</span>}</p>}
+          <p className="text-xs text-muted">Boost is based on what you win, up to the value of the $WIG you&apos;ve held for 24h. Flat price or empty other side = full refund.</p>
           <div className={sheet ? "sticky bottom-0 bg-panel py-2" : ""}>
             {publicKey ? (
               <button onClick={submit} disabled={!open || !stake || atRisk === 0n || tooMuch || !holding || send.isPending}

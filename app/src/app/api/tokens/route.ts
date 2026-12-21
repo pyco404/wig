@@ -1,12 +1,14 @@
 import { cached, getJson, isMint } from "@/lib/server";
-import type { Category, Token } from "@/lib/types";
+import type { Category, Launchpad, Token } from "@/lib/types";
 
 type JupiterToken = {
   id: string; symbol: string; name: string; icon?: string; usdPrice?: number; liquidity?: number;
   firstPool?: { createdAt: string }; stats24h?: { priceChange?: number; buyVolume?: number; sellVolume?: number };
 };
 
-type KeeperToken = { mint: string; liquidity_usd: number | null; category: Category };
+type KeeperToken = {
+  mint: string; liquidity_usd: number | null; category: Category; launchpad: Launchpad | null; quote_asset: Token["quote"];
+};
 const KEEPER = process.env.KEEPER_API_URL ?? "http://127.0.0.1:8787";
 /** Must match the keeper's MIN_LIQUIDITY_USD, which decides who gets rounds. This only decides what's listed. */
 const FLOOR = Number(process.env.MIN_LIQUIDITY_USD || 8000);
@@ -37,13 +39,14 @@ export async function GET(req: Request) {
         liquid: (t.liquidity ?? 0) >= FLOOR,
         category: t.firstPool && Date.now() - Date.parse(t.firstPool.createdAt) > NEW_SECONDS * 1000 ? "established" : "new",
         volume24h: (t.stats24h?.buyVolume ?? 0) + (t.stats24h?.sellVolume ?? 0),
+        launchpad: null, quote: null,
       }));
     });
     const keeper = await measured();
     return Response.json(tokens.map((t) => {
       const k = keeper.get(t.mint);
       if (!k) return t;
-      return { ...t, category: k.category, liquidity: k.liquidity_usd ?? t.liquidity, liquid: k.category === "majors" || (k.liquidity_usd ?? 0) >= FLOOR };
+      return { ...t, category: k.category, launchpad: k.launchpad, quote: k.quote_asset, liquidity: k.liquidity_usd ?? t.liquidity, liquid: k.category === "majors" || (k.liquidity_usd ?? 0) >= FLOOR };
     }));
   } catch (e) {
     return Response.json({ error: (e as Error).message }, { status: 502 });

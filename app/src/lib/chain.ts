@@ -3,11 +3,12 @@ import { useConnection } from "@solana/wallet-adapter-react";
 import { PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  confirm, findWigAccount, getProgram, idl, instructions, pda, positionFilters, PRICE_SCALE, tokenAmount, variant, wigValue,
+  confirm, findWigAccount, getProgram, idl, instructions, moveFactor, multiplierOf, pda, positionFilters, PRICE_SCALE, tokenAmount, variant, wigValue,
   type EpochAccount, type PositionAccount, type RoundAccount, type SideName, type StatusName,
 } from "@wig/client";
 import { useEffect, useMemo, useState } from "react";
 import { useSession } from "./session";
+import { expiriesOf } from "./game";
 import type { Epoch, Position, Round, Token } from "./types";
 
 type BNish = { toString(): string };
@@ -18,17 +19,18 @@ const toRound = (key: PublicKey, a: RoundAccount): Round => ({
   key: key.toBase58(), mint: a.mint.toBase58(), duration: n(a.duration), id: n(a.id),
   status: variant<StatusName>(a.status), openTs: n(a.openTs), lockTs: n(a.lockTs), endTs: n(a.endTs),
   settledTs: n(a.settledTs), startPrice: n(a.startPrice) / PRICE_SCALE, endPrice: n(a.endPrice) / PRICE_SCALE,
-  atRisk: { up: big(a.upAtRisk), down: big(a.downAtRisk) }, count: { up: a.upCount, down: a.downCount },
+  atRisk: { up: big(a.upAtRisk), down: big(a.downAtRisk) }, count: { up: a.upCount, down: a.downCount }, weight: { up: big(a.upWeight), down: big(a.downWeight) },
   owed: big(a.owed), boostEpoch: a.boostEpoch ? n(a.boostEpoch) : null, winFeeBps: a.winFeeBps,
+  maxMoveBps: a.maxMoveBps, factor: moveFactor(big(a.startPrice), big(a.endPrice), a.maxMoveBps),
 });
 const toPosition = (key: PublicKey, a: PositionAccount): Position => ({
   key: key.toBase58(), round: a.round.toBase58(), user: a.user.toBase58(), side: variant<SideName>(a.side),
-  stake: big(a.stake), atRisk: big(a.atRisk), eligible: big(a.eligibleAtRisk), risk: a.risk, claimed: a.claimed,
+  stake: big(a.stake), atRisk: big(a.atRisk), wigHeld: big(a.wigHeld), multiplier: a.multiplierPct, risk: a.risk, claimed: a.claimed,
   payout: big(a.payout), boostEpoch: a.boostEpoch ? n(a.boostEpoch) : null, boostClaimed: a.boostClaimed,
   boostPaid: big(a.boostPaid), placedTs: n(a.placedTs),
 });
 const toEpoch = (a: EpochAccount): Epoch => ({
-  id: n(a.id), endTs: n(a.endTs), totalAtRisk: big(a.totalAtRisk), pot: big(a.pot), funded: a.funded,
+  id: n(a.id), endTs: n(a.endTs), totalWin: big(a.totalWin), totalWeight: big(a.totalWeight), pot: big(a.pot), funded: a.funded,
   expired: a.expired, claimDeadline: n(a.claimDeadline),
 });
 
@@ -90,13 +92,17 @@ export function useBoost() {
         wigDecimals: config.wigDecimals,
         /** Most boost one wallet can receive per epoch, by value in lamports. */
         cap: big(config.maxBoostPerEpoch),
+        /** Most boost on one win, in basis points of it. */
+        ratioBps: config.maxBoostRatioBps,
+        /** Multipliers by share of all $WIG held, lowest first. */
+        tiers: config.boostTiers,
       };
     },
     refetchInterval: 15_000,
   });
 }
 
-/** The signed-in wallet's $WIG: its balance now, its 24h low, and what that is worth as boost capacity. */
+/** The signed-in wallet's $WIG: its balance now, its 24h low, and what that means for boost. */
 export function useHolding() {
   const { publicKey } = useSession();
   const { connection, program } = useProgram();
@@ -113,7 +119,9 @@ export function useHolding() {
         program.account.boostClaim.all([{ memcmp: { offset: 8, bytes: publicKey!.toBase58() } }]),
       ]);
       const low = holding ? big(holding.amount) : 0n;
-      const used = holding ? big(holding.capacityUsed) : 0n;
+      // Not Buffer's own reader: the browser's Buffer has none for 64 bits.
+      const { buffer, byteOffset } = mintInfo!.data;
+      const supply = new DataView(buffer, byteOffset).getBigUint64(36, true);
       const value = wigValue(low, boost!.wigPriceRaw, boost!.wigDecimals);
       return {
         mint,
@@ -126,8 +134,10 @@ export function useHolding() {
         low,
         /** Lamports. */
         value,
-        used,
-        free: value > used ? value - used : 0n,
+        /** Raw units of all $WIG there is. */
+        supply,
+        /** Boost multiplier in percent. */
+        multiplier: multiplierOf(boost!.tiers, low, supply),
         /** Lamport value of boost already received, by epoch. */
         received: new Map(claims.map((c) => [n(c.account.epoch), big(c.account.claimed)])),
       };
@@ -168,8 +178,9 @@ export function useTokens(mints: string[]) {
   });
 }
 
-/** Tokens for the list: those with a running round, without the ones that fell below the liquidity floor. */
-export const listable = (mints: string[], tokens?: Map<string, Token>) => mints.filter((m) => tokens?.get(m)?.liquid !== false);
+/** Tokens for the list: those with a running round of an expiry they offer, without the ones that fell below the liquidity floor. */
+export const listable = (rounds: Round[], tokens?: Map<string, Token>) =>
+  running(rounds.filter((r) => expiriesOf(tokens?.get(r.mint)).includes(r.duration))).filter((m) => tokens?.get(m)?.liquid !== false);
 export const running = (rounds: Round[]) => [...new Set(rounds.filter((r) => r.status === "open" || r.status === "locked").map((r) => r.mint))];
 
 /** Everything the token list needs, outside the Rounds page. */
@@ -178,7 +189,7 @@ export function useTokenList() {
   const rounds = useMemo(() => data ?? [], [data]);
   const mints = useMemo(() => running(rounds), [rounds]);
   const { data: tokens, isLoading } = useTokens(mints);
-  return { rounds, tokens, mints: useMemo(() => listable(mints, tokens), [mints, tokens]), loading: isPending || isLoading, failed: isError };
+  return { rounds, tokens, mints: useMemo(() => listable(rounds, tokens), [rounds, tokens]), loading: isPending || isLoading, failed: isError };
 }
 
 export function useChart(mint: string | null, duration: number) {

@@ -1,5 +1,5 @@
 "use client";
-import { DURATION_LABELS } from "@wig/client";
+import { durationLabel } from "@wig/client";
 import { useRef, useSyncExternalStore } from "react";
 import { useNow, usePositions } from "@/lib/chain";
 import { span } from "@/lib/format";
@@ -40,7 +40,7 @@ export function CallSlip({ round, symbol }: { round: Round | null; symbol: strin
         className="sheet m-0 mt-auto max-h-[calc(100dvh-24px)] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-panel border-t border-line bg-panel pb-[env(safe-area-inset-bottom)] text-ink backdrop:bg-black/70">
         <div className="sticky top-0 z-10 flex items-center justify-between gap-3 bg-panel py-2 pr-2 pl-4">
           <p className="min-w-0">
-            <span className="block truncate font-head text-lg leading-tight font-bold"><span className="text-accent">${symbol}</span>{round && ` · ${DURATION_LABELS[round.duration]} round`}</span>
+            <span className="block truncate font-head text-lg leading-tight font-bold"><span className="text-accent">${symbol}</span>{round && ` · ${durationLabel(round.duration)} round`}</span>
             {round && now > 0 && <span className="block text-xs text-muted">{now < round.lockTs ? <>calls close in <span className="num">{span(round.lockTs - now)}</span></> : "Calls closed"}</span>}
           </p>
           <button onClick={() => sheet.current?.close()} aria-label="Close" className="btn text-muted hover:text-ink">✕</button>

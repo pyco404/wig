@@ -60,12 +60,16 @@ try {
   await mintTo(connection, admin, wigMint, ata.address, admin, 1_000_000n * 1_000_000n);
   await page.getByText("In your wallet now").locator("..").getByText("1,000,000").waitFor({ timeout: 20_000 });
   await page.getByText("Counts for boost (24h low)").locator("..").getByText("1,000,000").waitFor({ timeout: 45_000 });
+  // 1M of about 101M $WIG is 1%.
+  await page.getByText("Your boost", { exact: true }).locator("..").getByText("2x", { exact: true }).waitFor();
+  assert.match(await page.getByLabel("Boost multipliers").innerText(), /2x\s*you\s*0\.5% of all \$WIG/);
   await page.screenshot({ path: `${out}/holding.png`, fullPage: true });
 
   // A whole 15s round: call Up in the UI, someone else calls Down, Up wins, claim in the UI.
   await page.getByRole("navigation").getByRole("link", { name: "Rounds" }).click();
   await page.getByRole("button", { name: /Fartcoin/ }).first().click();
   await page.getByRole("button", { name: "15s" }).click();
+  await page.getByText(/Your boost:\s*2x/).waitFor({ timeout: 20_000 });
   const rival = Keypair.generate();
   await connection.confirmTransaction(await connection.requestAirdrop(rival.publicKey, 5e9), "confirmed");
   const mine = async () =>
@@ -78,7 +82,7 @@ try {
     await page.getByText("You called").waitFor({ timeout: 6000 }).catch(() => {});
   }
   const short = (await mine()).sort((a, b) => b.placedTs.cmp(a.placedTs))[0];
-  const tx = new Transaction().add(await instructions(program).placeCall(rival.publicKey, short.round, "down", 1_000_000_000n, 100, false));
+  const tx = new Transaction().add(await instructions(program).placeCall(rival.publicKey, short.round, "down", 1_000_000_000n, 100, null));
   tx.feePayer = rival.publicKey;
   tx.recentBlockhash = (await connection.getLatestBlockhash()).blockhash;
   tx.sign(rival);
@@ -92,6 +96,8 @@ try {
   await page.getByRole("navigation").getByRole("link", { name: "My calls" }).click();
   // 1 SOL at the default 25% risk against 1 SOL at risk: 1 back, 1 won less the 1% fee.
   await page.getByRole("button", { name: "Claim 1.99 SOL" }).click({ timeout: 45_000 });
+  const breakdown = page.getByRole("listitem").filter({ hasText: "Won" }).getByLabel("Payout breakdown");
+  assert.match((await breakdown.innerText()).replace(/\s+/g, " "), /Price move \+[\d.]+% Move factor 100% Gross win \+1 SOL 1% fee -0\.01 SOL Net \+0\.99 SOL \$WIG boost .*Boost based on what you won · 2x/);
   // The epoch closes within 45 seconds and the keeper funds it on its next pass.
   await page.getByRole("button", { name: /^Claim\s.*\$WIG \(~/ }).click({ timeout: 100_000 });
   await page.getByRole("listitem").filter({ hasText: "Won" }).getByText("Claimed", { exact: true }).waitFor({ timeout: 20_000 });

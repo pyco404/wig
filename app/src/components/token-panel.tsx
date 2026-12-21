@@ -1,13 +1,11 @@
 "use client";
-import { DURATION_LABELS, DURATIONS } from "@wig/client";
+import { durationLabel } from "@wig/client";
 import { useChart } from "@/lib/chain";
 import { age, compactUsd, pct, usd } from "@/lib/format";
+import { expiriesOf } from "@/lib/game";
 import type { Round, Token } from "@/lib/types";
 import { PriceChart } from "./chart";
 import { Avatar, Empty } from "./ui";
-
-/** The 15s expiry only exists in the short-rounds build used on localnet. */
-const TABS: number[] = process.env.NEXT_PUBLIC_CLUSTER === "localnet" ? [15, ...DURATIONS] : [...DURATIONS];
 
 export function TokenPanel({ mint, token, round, duration, onDuration }: {
   mint: string; token?: Token; round: Round | null; duration: number; onDuration: (d: number) => void;
@@ -39,10 +37,10 @@ export function TokenPanel({ mint, token, round, duration, onDuration }: {
         )}
       </div>
       <div role="group" aria-label="Expiry" className="mt-4 grid auto-cols-fr grid-flow-col gap-2">
-        {TABS.map((d) => (
+        {expiriesOf(token).map((d) => (
           <button key={d} onClick={() => onDuration(d)} aria-pressed={d === duration}
             className={`btn num px-0 text-sm ${d === duration ? "bg-accent font-bold text-bg" : "border border-line text-muted hover:text-ink"}`}>
-            {DURATION_LABELS[d]}
+            {durationLabel(d)}
           </button>
         ))}
       </div>

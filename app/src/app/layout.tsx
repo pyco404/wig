@@ -10,7 +10,7 @@ const grotesk = Space_Grotesk({ subsets: ["latin"], variable: "--font-space-grot
 const mono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jetbrains" });
 
 const title = "wig.fun · Where's It Going?";
-const description = "Call Up or Down on new meme tokens. You only lose what you put at risk.";
+const description = "Call Up or Down on new meme tokens. The further it goes, the more you win, and you never lose more than you put at risk.";
 const image = { url: "/brand/og-image.png?v=2", width: 1200, height: 630, alt: "wig.fun: Where's It Going?" };
 
 export const metadata: Metadata = {
