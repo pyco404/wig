@@ -3,11 +3,11 @@ import { createAssociatedTokenAccountIdempotentInstruction } from "@solana/spl-t
 import { PublicKey } from "@solana/web3.js";
 import { DURATION_LABELS, wigAta } from "@wig/client";
 import { useMemo } from "react";
-import { SignInButton } from "@/components/header";
+import { SignInButton } from "@/components/sign-in-button";
 import { Avatar, Empty, Notice, Page, SideTag, Wig } from "@/components/ui";
 import { useBoost, useHolding, useNow, usePositions, useProgram, useRounds, useSend, useTokens } from "@/lib/chain";
 import { sol, span } from "@/lib/format";
-import { boostPayout, isFinal, profit, winner } from "@/lib/game";
+import { boostPayout, isFinal, profit, winner, winnings } from "@/lib/game";
 import type { Epoch, Position, Round, Token } from "@/lib/types";
 import { useSession } from "@/lib/session";
 
@@ -53,6 +53,9 @@ function Row({ p, r, token, epoch }: { p: Position; r?: Round; token?: Token; ep
       <p className="num min-w-36 text-sm"><span className="block">{sol(p.stake)} SOL</span><span className="text-xs text-muted">{sol(p.atRisk)} at risk · {p.risk}%</span></p>
       <p className="num min-w-24 text-right text-sm">
         {net === null ? <span className="text-muted">–</span> : <span className={net > 0n ? "text-up" : net < 0n ? "text-down" : ""}>{net > 0n ? "+" : ""}{sol(net)} SOL</span>}
+        {r && winner(r) === p.side && r.winFeeBps > 0 && (
+          <span className="block font-sans text-xs text-muted">after {r.winFeeBps / 100}% to the boost pot (<span className="num">{sol(winnings(p, r).fee)} SOL</span>)</span>
+        )}
         {p.boostPaid > 0n && <span className="block text-xs text-accent"><Wig raw={p.boostPaid} plus compact /></span>}
       </p>
       <div className="flex min-w-40 justify-end">
@@ -84,7 +87,7 @@ export default function CallsPage() {
   const { data: tokens } = useTokens(mints);
   const rows = [...(positions.data ?? [])].sort((a, b) => b.placedTs - a.placedTs);
   return (
-    <Page title="My calls" intro="Every call you've made. Claim payouts when a round settles, and boost within 7 days of its epoch being funded. Boost is paid in $WIG, to your wallet.">
+    <Page title="My calls" intro="Every call you've made. 1% of winnings goes to the $WIG boost pot. Claim payouts when a round settles, and boost within 7 days of its epoch being funded. Boost is paid in $WIG, to your wallet.">
       <section className="panel px-4">
         {!publicKey ? (
           <div className="flex flex-col items-center py-8"><Empty>Sign in to see your calls.</Empty><SignInButton /></div>

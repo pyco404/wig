@@ -5,7 +5,8 @@ import { PublicKey, SystemProgram, type TransactionInstruction } from "@solana/w
 import { wigAta } from "@wig/client";
 import { QRCodeSVG } from "qrcode.react";
 import { useState } from "react";
-import { SignInButton } from "@/components/header";
+import { Boost } from "@/components/boost";
+import { SignInButton } from "@/components/sign-in-button";
 import { Empty, Notice, Page } from "@/components/ui";
 import { useBalance, useBoost, useHolding, useSend } from "@/lib/chain";
 import { parseSol, parseUnits, sol, units } from "@/lib/format";
@@ -106,7 +107,7 @@ function Withdraw({ me }: { me: PublicKey }) {
       <div>
         <label htmlFor="to" className="mb-1.5 block text-sm text-muted">To</label>
         <input id="to" autoComplete="off" spellCheck={false} placeholder="Solana address" value={to} onChange={(e) => { setTo(e.target.value); setProblem(""); }}
-          aria-invalid={!!toError} aria-describedby="to-error" className="num min-h-12 w-full rounded-[10px] border border-line bg-bg px-3 text-sm outline-none focus:border-accent" />
+          aria-invalid={!!toError} aria-describedby="to-error" className="num min-h-12 w-full rounded-[10px] border border-line bg-bg px-3 outline-none focus:border-accent" />
         <p id="to-error" className="mt-1 text-xs text-down empty:hidden">{toError}</p>
       </div>
       <div>
@@ -136,11 +137,18 @@ export default function WalletPage() {
   const [exportError, setExportError] = useState("");
   const balance = useBalance().data;
   return (
-    <Page title="Wallet" intro="The Solana wallet that came with your login. Only you can use it.">
+    <Page title="Wallet" intro={kind === "embedded" ? "The Solana wallet that came with your login. Only you can use it." : "Your balance, deposits, withdrawals and $WIG boost."}>
       {!publicKey ? (
-        <section className="panel flex flex-col items-center py-8"><Empty>{busy ? "Setting up your wallet…" : "Sign in with X, Google or email to get a wallet."}</Empty>{!busy && <SignInButton />}</section>
+        <section className="panel flex flex-col items-center py-8"><Empty>{busy ? "Setting up your wallet…" : "Sign in to see your wallet. X, Google and email logins come with one."}</Empty>{!busy && <SignInButton />}</section>
       ) : kind === "external" ? (
-        <section className="panel"><Empty>You signed in with your own wallet. Deposit and withdraw from its app.</Empty></section>
+        <section className="panel flex flex-wrap items-center justify-between gap-4 p-5">
+          <div className="min-w-0">
+            <p className="num text-2xl">{balance === undefined ? "–" : sol(balance)} SOL</p>
+            <p data-testid="address" className="num mt-1 text-xs break-all text-muted">{publicKey.toBase58()}</p>
+            <p className="mt-2 text-sm text-muted">This is your own wallet. Deposit and withdraw from its app.</p>
+          </div>
+          <button onClick={() => signOut()} className="btn border border-line hover:border-muted">Sign out</button>
+        </section>
       ) : (
         <>
           <section className="panel p-5">
@@ -165,6 +173,7 @@ export default function WalletPage() {
           </section>
         </>
       )}
+      <Boost />
     </Page>
   );
 }

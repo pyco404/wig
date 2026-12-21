@@ -1,5 +1,5 @@
 "use client";
-import { DURATION_LABELS } from "@wig/client";
+import { DURATION_LABELS, winFee } from "@wig/client";
 import { useMemo } from "react";
 import { pct, sol } from "@/lib/format";
 import { isFinal, movePct, other, winner } from "@/lib/game";
@@ -26,7 +26,7 @@ export function Settled({ rounds, tokens }: { rounds: Round[]; tokens?: Map<stri
                 {won ? (
                   <>
                     <p className={`mt-2 font-head text-lg font-bold ${won === "up" ? "text-up" : "text-down"}`}>{won === "up" ? "↑ Up" : "↓ Down"} won <span className="num text-sm">{pct(movePct(r), 2)}</span></p>
-                    <p className="mt-0.5 text-muted"><span className="num text-ink">{sol(r.atRisk[other(won)])} SOL</span> paid to {r.count[won]} caller{r.count[won] === 1 ? "" : "s"}</p>
+                    <p className="mt-0.5 text-muted"><span className="num text-ink">{sol(r.atRisk[other(won)] - winFee(r.atRisk[other(won)], r.winFeeBps))} SOL</span> paid to {r.count[won]} caller{r.count[won] === 1 ? "" : "s"}</p>
                   </>
                 ) : (
                   <>

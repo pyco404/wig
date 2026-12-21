@@ -56,7 +56,7 @@ export function PriceChart({ points, startPrice, symbol }: { points: Point[]; st
         setAt((i) => Math.max(0, Math.min(points.length - 1, (i ?? points.length - 1) + step)));
       }}>
       {width > 0 && (
-        <svg width={width} height={H} aria-hidden className="num text-[11px]">
+        <svg width={width} height={H} aria-hidden className="num text-xs">
           {ticks.map((p) => (
             <g key={p}>
               <line x1={PAD.left} x2={right} y1={y(p)} y2={y(p)} stroke="var(--color-line)" />

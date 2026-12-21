@@ -5,7 +5,8 @@ import { short, sol, span, usd } from "@/lib/format";
 import type { Round } from "@/lib/types";
 import { Empty, SideTag } from "./ui";
 
-const perSol = (mine: bigint, theirs: bigint) => (mine === 0n ? null : Number(theirs) / Number(mine));
+/** What one SOL at risk wins, after the win fee. */
+const perSol = (mine: bigint, theirs: bigint, feeBps: number) => (mine === 0n ? null : (Number(theirs) / Number(mine)) * (1 - feeBps / 10_000));
 
 type Tab = "open" | "live";
 
@@ -14,7 +15,7 @@ export function RoundPanel({ round, symbol, duration, me, tab, onTab, live, onLi
   tab: Tab; onTab: (t: Tab) => void; live: Round[]; onLive: (key: string) => void;
 }) {
   const now = useNow();
-  const callers = usePositions(round ? { round: round.key } : null);
+  const callers = usePositions(round && round.count.up + round.count.down > 0 ? { round: round.key } : null);
   const title = `$${symbol} · ${DURATION_LABELS[duration]} round`;
   const tabs = (
     <div className="mb-4 space-y-3">
@@ -55,8 +56,11 @@ export function RoundPanel({ round, symbol, duration, me, tab, onTab, live, onLi
   const upShare = total === 0n ? 50 : (Number(up) / Number(total)) * 100;
   const target = round.status === "open" ? round.lockTs : round.endTs;
   const left = target - now;
+  const called = round.count.up + round.count.down > 0;
+  // A refresh after a failure counts as pending again, so isError alone would flip back to "loading" for good.
+  const failed = !callers.data && (callers.errorUpdateCount > 0 || callers.failureCount > 0);
   const rows = [...(callers.data ?? [])].sort((a, b) => (b.atRisk > a.atRisk ? 1 : -1));
-  const [upPays, downPays] = [perSol(up, down), perSol(down, up)];
+  const [upPays, downPays] = [perSol(up, down, round.winFeeBps), perSol(down, up, round.winFeeBps)];
   return (
     <section aria-labelledby="round" className="panel p-4 sm:p-5">
       {tabs}
@@ -72,11 +76,15 @@ export function RoundPanel({ round, symbol, duration, me, tab, onTab, live, onLi
         </p>
       </div>
       {/* min-w-max keeps each label readable however lopsided the pool is. */}
+      {total === 0n ? (
+        <p className="mt-4 grid h-12 place-items-center rounded-[10px] bg-line text-sm font-semibold text-muted">No calls yet — be first</p>
+      ) : (
       <div className="mt-4 flex h-12 gap-0.5 overflow-hidden rounded-[10px] text-sm font-semibold">
         <div className="flex min-w-max items-center bg-up px-3 whitespace-nowrap text-up-ink" style={{ width: `${upShare}%` }}>↑ Up · <span className="num ml-1">{sol(up)} SOL</span></div>
         <div className="flex min-w-max flex-1 items-center justify-end bg-down px-3 whitespace-nowrap text-white"><span className="num mr-1">{sol(down)} SOL</span> · Down ↓</div>
       </div>
-      <dl className="mt-2 flex justify-between gap-4 text-xs text-muted">
+      )}
+      {up > 0n && down > 0n && <dl className="mt-2 flex justify-between gap-4 text-xs text-muted">
         {([["Up", upPays], ["Down", downPays]] as const).map(([name, v]) => (
           <div key={name} className="last:text-right">
             <dt className="inline">{name} pays </dt>
@@ -84,7 +92,7 @@ export function RoundPanel({ round, symbol, duration, me, tab, onTab, live, onLi
             <span className="hidden sm:inline"> per SOL at risk</span>
           </div>
         ))}
-      </dl>
+      </dl>}
       <h3 className="mt-6 mb-1 text-sm font-medium text-muted">Callers</h3>
       {rows.length ? (
         <div className="max-h-80 overflow-auto">
@@ -104,9 +112,13 @@ export function RoundPanel({ round, symbol, duration, me, tab, onTab, live, onLi
             </tbody>
           </table>
         </div>
-      ) : (
-        <Empty>{callers.isPending ? "Loading callers…" : callers.isError ? "Couldn't load callers. Retrying." : "No calls yet. Be the first."}</Empty>
-      )}
+      ) : !called || callers.data ? <Empty>No callers yet</Empty>
+          : failed ? (
+            <div role="alert" className="flex flex-col items-center gap-3 px-4 py-6 text-center text-sm text-muted">
+              Couldn&apos;t load callers. The Solana network connection is busy or offline.
+              <button onClick={() => callers.refetch()} className="btn border border-line text-ink hover:border-muted">Try again</button>
+            </div>
+          ) : <Empty>Loading callers…</Empty>}
     </section>
   );
 }

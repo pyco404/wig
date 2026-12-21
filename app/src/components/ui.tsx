@@ -37,6 +37,10 @@ export function Wig({ raw, plus = false, compact = false }: { raw: bigint; plus?
   );
 }
 
+/** Says where the win fee goes. Nothing for rounds without one. */
+export const FeeNote = ({ bps, className = "" }: { bps: number | undefined; className?: string }) =>
+  bps ? <p className={`text-xs text-muted ${className}`}>{bps / 100}% of winnings goes to the $WIG boost pot, already taken off above.</p> : null;
+
 /** Status or error line under a form. */
 export const Notice = ({ children, error }: { children: ReactNode; error?: boolean }) => (
   <p role={error ? "alert" : "status"} className="flex gap-2 text-sm">
@@ -51,7 +55,8 @@ export const Empty = ({ children }: { children: ReactNode }) => (
 
 export const Page = ({ title, intro, children }: { title: string; intro: string; children: ReactNode }) => (
   <main className="mx-auto max-w-[1100px] space-y-4 px-4 py-6">
-    <h1 className="text-3xl font-bold">{title}</h1>
+    {/* The tablet top bar already shows the title. */}
+    <h1 className="text-3xl font-bold md:max-xl:sr-only">{title}</h1>
     <p className="max-w-[65ch] text-muted">{intro}</p>
     {children}
   </main>

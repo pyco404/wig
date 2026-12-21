@@ -20,14 +20,14 @@ page.on("console", (m) => m.type() === "error" && problems.push(`console: ${m.te
 try {
   await page.goto("http://localhost:3000");
   // The other path: an email login with an app-created wallet. Localnet uses a stand-in for Privy.
-  await page.getByRole("banner").getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("complementary").getByRole("button", { name: "Sign in" }).click();
   await page.screenshot({ path: `${out}/sign-in.png` });
   await page.getByRole("button", { name: "Continue with Google" }).waitFor();
   await page.getByLabel("Email", { exact: true }).fill("test@example.com");
   await page.getByRole("button", { name: "Email me a code" }).click();
   await page.getByLabel(/Enter the code/).fill("123456");
   await page.getByRole("dialog").getByRole("button", { name: "Sign in", exact: true }).click();
-  await page.getByRole("banner").getByRole("link", { name: /^Wallet/ }).click();
+  await page.getByRole("complementary").getByRole("link", { name: /^Your wallet/ }).click();
   const deposit = new PublicKey(await page.getByTestId("address").innerText());
   await page.screenshot({ path: `${out}/deposit.png`, fullPage: true });
   await connection.confirmTransaction(await connection.requestAirdrop(deposit, 3e9), "confirmed");
@@ -41,7 +41,7 @@ try {
   await page.getByRole("button", { name: /^Call Up on/ }).click({ timeout: 20_000 });
   await page.getByText("You called").waitFor({ timeout: 20_000 });
 
-  await page.getByRole("banner").getByRole("link", { name: /^Wallet/ }).click();
+  await page.getByRole("complementary").getByRole("link", { name: /^Your wallet/ }).click();
   await page.getByRole("button", { name: "Withdraw", exact: true }).click();
   const to = page.getByLabel("To", { exact: true });
   const amount = page.getByLabel("Amount", { exact: true });
@@ -76,7 +76,7 @@ try {
   await page.screenshot({ path: `${out}/wallet-mobile.png`, fullPage: true });
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "mobile page overflows");
   await page.getByRole("main").getByRole("button", { name: "Sign out" }).click();
-  await page.getByText("Sign in with X, Google or email to get a wallet.").waitFor();
+  await page.getByText(/^Sign in to see your wallet/).waitFor();
   assert.equal(await page.getByRole("dialog").count(), 0);
   console.log("EMAIL E2E PASSED");
 } catch (e) {

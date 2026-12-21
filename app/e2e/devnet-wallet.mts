@@ -72,10 +72,10 @@ async function mine(tries = 5) {
 }
 try {
   await page.goto("http://localhost:3000");
-  const banner = page.getByRole("banner");
+  const banner = page.getByRole("complementary", { name: "Sidebar" });
   await banner.getByRole("button", { name: "Sign in" }).click();
   await page.getByRole("button", { name: "Test Wallet" }).click();
-  await banner.getByRole("button", { name: /^Sign out/ }).waitFor({ timeout: 15_000 });
+  await banner.getByRole("link", { name: /^Your wallet/ }).waitFor({ timeout: 15_000 });
   if (!claiming) {
     await page.getByRole("button", { name: "1h", exact: true }).click();
     await page.getByLabel("Stake", { exact: true }).fill("0.02");

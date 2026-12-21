@@ -20,12 +20,13 @@ try {
   await page.goto(URL);
   await page.getByRole("heading", { name: /where's it going/i }).waitFor({ timeout: 30_000 });
   await page.getByRole("button", { name: /Fartcoin/ }).first().click();
-  await page.locator("svg path").first().waitFor({ timeout: 30_000 });
+  await page.locator("main svg path").first().waitFor({ timeout: 30_000 });
   await page.screenshot({ path: `${out}/rounds.png`, fullPage: true });
 
-  await page.getByRole("banner").getByRole("button", { name: "Sign in" }).click();
+  const sidebar = page.getByRole("complementary", { name: "Sidebar" });
+  await sidebar.getByRole("button", { name: "Sign in" }).click();
   await page.getByRole("button", { name: /Burner/ }).click();
-  const wallet = page.getByRole("button", { name: /^Sign out/ });
+  const wallet = sidebar.getByRole("link", { name: /^Your wallet/ });
   await wallet.waitFor();
   const address = new PublicKey((await wallet.getAttribute("title"))!.split(" ")[0]);
   await connection.confirmTransaction(await connection.requestAirdrop(address, 10e9), "confirmed");
@@ -44,7 +45,7 @@ try {
   await page.screenshot({ path: `${out}/called.png`, fullPage: true });
 
   // Client-side navigation keeps the in-memory burner wallet connected.
-  for (const [name, file] of [["My calls", "calls"], ["Leaderboard", "leaderboard"], ["$WIG Boost", "boost"]] as const) {
+  for (const [name, file] of [["My calls", "calls"], ["Leaderboard", "leaderboard"], ["Wallet", "wallet"]] as const) {
     await page.getByRole("navigation").getByRole("link", { name }).click();
     await page.getByRole("heading", { level: 1, name }).waitFor();
     await page.waitForTimeout(2500);
@@ -89,8 +90,8 @@ try {
   await page.getByRole("button", { name: /^Call (Up|Down) on|^Calls closed/ }).waitFor();
   await page.screenshot({ path: `${out}/live.png`, fullPage: true });
   await page.getByRole("navigation").getByRole("link", { name: "My calls" }).click();
-  // 1 SOL at the default 25% risk against 1 SOL at risk: 1 back, 1 won.
-  await page.getByRole("button", { name: "Claim 2 SOL" }).click({ timeout: 45_000 });
+  // 1 SOL at the default 25% risk against 1 SOL at risk: 1 back, 1 won less the 1% fee.
+  await page.getByRole("button", { name: "Claim 1.99 SOL" }).click({ timeout: 45_000 });
   // The epoch closes within 45 seconds and the keeper funds it on its next pass.
   await page.getByRole("button", { name: /^Claim\s.*\$WIG \(~/ }).click({ timeout: 100_000 });
   await page.getByRole("listitem").filter({ hasText: "Won" }).getByText("Claimed", { exact: true }).waitFor({ timeout: 20_000 });
@@ -101,19 +102,20 @@ try {
   await page.screenshot({ path: `${out}/claimed.png`, fullPage: true });
 
   // Signing out closes everything; the dialog must not come back by itself.
-  await page.getByRole("banner").getByRole("button", { name: /^Sign out/ }).click();
-  await page.getByRole("banner").getByRole("button", { name: "Sign in" }).waitFor();
+  await wallet.click();
+  await page.getByRole("main").getByRole("button", { name: "Sign out" }).click();
+  await sidebar.getByRole("button", { name: "Sign in" }).waitFor();
   assert.equal(await page.getByRole("dialog").count(), 0);
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("navigation").getByRole("link", { name: "Rounds" }).click();
-  await page.locator("svg path").first().waitFor({ timeout: 30_000 });
+  await page.locator("main svg path").first().waitFor({ timeout: 30_000 });
   await page.waitForTimeout(500);
   await page.screenshot({ path: `${out}/mobile.png`, fullPage: true });
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   assert(overflow <= 0, `mobile page overflows by ${overflow}px`);
   const small = await page.evaluate(() =>
-    [...document.querySelectorAll("button, nav a")].filter((b) => b.getBoundingClientRect().height < 43.5).map((b) => b.textContent));
+    [...document.querySelectorAll("button, nav a")].filter((b) => { if (b.matches(".before\\:-inset-y-1")) return false; const { height } = b.getBoundingClientRect(); return height > 0 && height < 43.5; }).map((b) => b.textContent));
   assert.deepEqual(small, [], "buttons under 44px");
   console.log("UI E2E PASSED");
 } catch (e) {

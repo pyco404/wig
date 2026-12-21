@@ -15,11 +15,12 @@ export function TokenPanel({ mint, token, round, duration, onDuration }: {
   const chart = useChart(mint, duration);
   const symbol = token?.symbol ?? `${mint.slice(0, 6)}…`;
   return (
-    <section aria-label={`${symbol} price`} className="panel p-4 sm:p-5">
+    <section aria-label={`${symbol} price`} id="token" className="panel scroll-mt-4 p-4 sm:p-5">
       <div className="flex items-center gap-2 text-sm text-muted">
         <Avatar token={token} size={24} />
-        <span className="num">{age(token?.createdAt ?? null)} old · {compactUsd(token?.liquidity ?? null)} liquidity</span>
+        {token?.category === "majors" ? <span>{token.name}</span> : <span className="num">{age(token?.createdAt ?? null)} old · {compactUsd(token?.liquidity ?? null)} liquidity</span>}
       </div>
+      {token && !token.liquid && <p className="mt-2 text-sm text-muted">Below the liquidity minimum, so it gets no new rounds. Rounds already running will finish.</p>}
       <h1 className="mt-2 text-2xl font-bold break-words sm:text-4xl">
         <span className="text-accent">${symbol}</span> where&apos;s it going?
       </h1>

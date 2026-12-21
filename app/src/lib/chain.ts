@@ -19,7 +19,7 @@ const toRound = (key: PublicKey, a: RoundAccount): Round => ({
   status: variant<StatusName>(a.status), openTs: n(a.openTs), lockTs: n(a.lockTs), endTs: n(a.endTs),
   settledTs: n(a.settledTs), startPrice: n(a.startPrice) / PRICE_SCALE, endPrice: n(a.endPrice) / PRICE_SCALE,
   atRisk: { up: big(a.upAtRisk), down: big(a.downAtRisk) }, count: { up: a.upCount, down: a.downCount },
-  owed: big(a.owed), boostEpoch: a.boostEpoch ? n(a.boostEpoch) : null,
+  owed: big(a.owed), boostEpoch: a.boostEpoch ? n(a.boostEpoch) : null, winFeeBps: a.winFeeBps,
 });
 const toPosition = (key: PublicKey, a: PositionAccount): Position => ({
   key: key.toBase58(), round: a.round.toBase58(), user: a.user.toBase58(), side: variant<SideName>(a.side),
@@ -154,14 +154,31 @@ async function api<T>(url: string): Promise<T> {
 }
 
 export function useTokens(mints: string[]) {
-  const list = useMemo(() => [...new Set(mints)].sort().slice(0, 100).join(","), [mints]);
+  const list = useMemo(() => [...new Set(mints)].sort().join(","), [mints]);
   return useQuery({
     queryKey: ["tokens", list],
     enabled: list !== "",
-    queryFn: async () => new Map((await api<Token[]>(`/api/tokens?mints=${list}`)).map((t) => [t.mint, t])),
+    queryFn: async () => {
+      const all = list.split(",");
+      const batches = Array.from({ length: Math.ceil(all.length / 100) }, (_, i) => all.slice(i * 100, i * 100 + 100).join(","));
+      return new Map((await Promise.all(batches.map((b) => api<Token[]>(`/api/tokens?mints=${b}`)))).flat().map((t) => [t.mint, t]));
+    },
     refetchInterval: 30_000,
     placeholderData: (old) => old,
   });
+}
+
+/** Tokens for the list: those with a running round, without the ones that fell below the liquidity floor. */
+export const listable = (mints: string[], tokens?: Map<string, Token>) => mints.filter((m) => tokens?.get(m)?.liquid !== false);
+export const running = (rounds: Round[]) => [...new Set(rounds.filter((r) => r.status === "open" || r.status === "locked").map((r) => r.mint))];
+
+/** Everything the token list needs, outside the Rounds page. */
+export function useTokenList() {
+  const { data, isPending, isError } = useRounds();
+  const rounds = useMemo(() => data ?? [], [data]);
+  const mints = useMemo(() => running(rounds), [rounds]);
+  const { data: tokens, isLoading } = useTokens(mints);
+  return { rounds, tokens, mints: useMemo(() => listable(mints, tokens), [mints, tokens]), loading: isPending || isLoading, failed: isError };
 }
 
 export function useChart(mint: string | null, duration: number) {
