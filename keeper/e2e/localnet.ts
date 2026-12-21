@@ -5,11 +5,12 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
-import { createMint, getAccount, getOrCreateAssociatedTokenAccount, mintTo, TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import { createMint, createTransferInstruction, getAccount, getOrCreateAssociatedTokenAccount, mintTo, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { Connection, Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
 import { pda, PROGRAM_ID, variant, type SideName } from "@wig/client";
 import { Chain } from "../src/chain";
 import { config } from "../src/config";
+import { HoldingStore } from "../src/holdings";
 import { Keeper } from "../src/keeper";
 import { Distributor } from "../src/distributor";
 import { TestSwapper } from "../src/swap";
@@ -55,7 +56,7 @@ const wigMint = await createMint(connection, admin, admin.publicKey, null, 6);
 const ata = (await getOrCreateAssociatedTokenAccount(connection, admin, wigMint, up1.publicKey)).address;
 await mintTo(connection, admin, wigMint, ata, admin, 400_000n * 1_000_000n); // worth 0.4 SOL below
 await boss.send(await boss.ix.initConfig(admin.publicKey, keeperKey.publicKey, wigMint));
-await boss.send(await boss.ix.initStaking(admin.publicKey, wigMint, TOKEN_PROGRAM_ID));
+await boss.send(await boss.ix.initBoost(admin.publicKey, wigMint, TOKEN_PROGRAM_ID));
 
 // Real mainnet mints, so the frontend can show real token details in --keep mode.
 const token = "9BB6NFEcjBCtnNLFko2FqVQBq8HHM13kCyYcdQbgpump";
@@ -75,29 +76,40 @@ const distributor = new Distributor(
 const durations = keep ? [15, 3600, 14400, 86400, 604800, 2592000] : [15];
 const born = Date.now();
 const keeperChain = as(keeperKey);
+const program = keeperChain.program;
 const keeper = new Keeper(
   keeperChain,
   new SampleStore(join(dir, "samples.db")),
+  new HoldingStore(join(dir, "samples.db")),
   // Rises steadily, so Up always wins.
   async (mints) => ({
     solUsd: 100, rejected: [],
     agreed: new Map(mints.map((m) => [m, 0.001 * (1 + (Date.now() - born) / 1e6)])),
   }),
-  { ...config, durations, twapWindow: 6, sampleSeconds: 1, wigPriceMint: null, wigPriceSol: 0.000001 },
+  { ...config, durations, twapWindow: 6, sampleSeconds: 1, holdWindow: 12, snapshotSeconds: 2, wigPriceMint: null, wigPriceSol: 0.000001 },
   [token, lonely],
 );
 await keeper.postWigPrice();
-const staker = as(up1);
-await staker.send(await staker.ix.stakeWig(up1.publicKey, wigMint, TOKEN_PROGRAM_ID, 400_000n * 1_000_000n));
+const holdingOf = () => program.account.holding.fetch(pda.holding(up1.publicKey));
+// "24h" is 12 seconds here. up1's $WIG must count only after it has been held that long.
+const heldFrom = Date.now();
+while (!(await program.account.holding.fetchNullable(pda.holding(up1.publicKey)))) {
+  assert(Date.now() - heldFrom < 40_000, "holding was never posted");
+  await keeper.trackHoldings();
+  await sleep(0.5);
+}
+assert(Date.now() - heldFrom >= 11_000, "holding posted before the window passed");
+assert.equal((await holdingOf()).amount.toString(), (400_000n * 1_000_000n).toString());
+console.log("24h minimum posted by the keeper");
 await keeper.refreshListing();
 await keeper.createRounds();
 keeper.run().catch((e) => { console.error(e); process.exit(1); });
 
 const round = pda.round(new PublicKey(token), 15, 0);
 const oneSided = pda.round(new PublicKey(lonely), 15, 0);
-const call = async (k: Keypair, r: PublicKey, side: SideName, stake: bigint, risk: number, staked = false) => {
+const call = async (k: Keypair, r: PublicKey, side: SideName, stake: bigint, risk: number, holds = false) => {
   const c = as(k);
-  await c.send(await c.ix.placeCall(k.publicKey, r, side, stake, risk, staked));
+  await c.send(await c.ix.placeCall(k.publicKey, r, side, stake, risk, holds));
 };
 await Promise.all([
   call(up1, round, "up", 1n * SOL, 100, true),
@@ -110,7 +122,6 @@ await Promise.all([
 console.log("calls placed");
 await assert.rejects(call(up2, round, "down", SOL, 5), /already in use/);
 
-const program = keeperChain.program;
 const final = (r: PublicKey) => async () => {
   const a = await program.account.round.fetch(r);
   return ["open", "locked"].includes(variant(a.status)) ? null : a;
@@ -123,13 +134,12 @@ if (next) assert(next.openTs.toNumber() - settled.lockTs.toNumber() <= 4, "next 
 assert.equal(variant(cancelled.status), "cancelled");
 
 // The keeper frees boost capacity on its own, before anyone claims.
-const stakeOf = () => program.account.userStake.fetch(pda.stake(up1.publicKey));
-await until("capacity release", 20, async () => (await stakeOf()).capacityUsed.isZero());
+await until("capacity release", 20, async () => (await holdingOf()).capacityUsed.isZero());
 console.log("capacity released by the keeper");
 
-const claim = async (k: Keypair, r: PublicKey, staked = false) => {
+const claim = async (k: Keypair, r: PublicKey, holds = false) => {
   const c = as(k);
-  await c.send(await c.ix.claim(k.publicKey, r, staked));
+  await c.send(await c.ix.claim(k.publicKey, r, holds));
   return BigInt((await program.account.position.fetch(pda.position(r, k.publicKey))).payout.toString());
 };
 assert.deepEqual(
@@ -147,21 +157,16 @@ const epoch = await until("epoch funding", 75, async () => {
 const c = as(up1);
 await c.send(await c.ix.claimBoost(up1.publicKey, round, epochId, wigMint, TOKEN_PROGRAM_ID));
 const position = await program.account.position.fetch(pda.position(round, up1.publicKey));
-// Staked $WIG worth 0.4 SOL caps the 1 SOL at risk.
+// $WIG worth 0.4 SOL caps the 1 SOL at risk.
 const expected = (4n * SOL / 10n) * BigInt(epoch.pot.toString()) / BigInt(epoch.totalAtRisk.toString());
 assert.equal(BigInt(position.boostPaid.toString()), expected);
-assert.equal((await stakeOf()).amount.toString(), (400_000n * 1_000_000n + expected).toString());
-console.log(`boost correct: ${Number(expected) / 1e6} $WIG from a ${Number(epoch.pot) / 1e6} $WIG pot, auto-staked`);
+assert.equal((await getAccount(connection, ata)).amount, 400_000n * 1_000_000n + expected);
+console.log(`boost correct: ${Number(expected) / 1e6} $WIG from a ${Number(epoch.pot) / 1e6} $WIG pot, paid to the wallet`);
 
-// Unstake with the short build's 20s cooldown.
-await c.send(await c.ix.requestUnstake(up1.publicKey, 400_000n * 1_000_000n));
-const withdraw = async () => c.send(await c.ix.withdrawWig(up1.publicKey, wigMint, TOKEN_PROGRAM_ID));
-await assert.rejects(withdraw());
-if (!keep) {
-  await until("withdrawal", 40, withdraw);
-  assert.equal((await getAccount(connection, ata)).amount, 400_000n * 1_000_000n);
-  console.log("unstaked after the cooldown");
-}
+// Selling shows up in the next snapshot, and the empty holding is closed.
+await c.send(createTransferInstruction(ata, dealerAta, up1.publicKey, 400_000n * 1_000_000n + expected));
+await until("holding to close after selling", 20, async () => !(await connection.getAccountInfo(pda.holding(up1.publicKey))));
+console.log("holding removed after selling");
 console.log("E2E PASSED");
 
 if (keep) {

@@ -3,6 +3,7 @@ import { DAY, DURATION_LABELS, pda, refundDelay, WIG_PRICE_SCALE } from "@wig/cl
 import type { Chain, RoundRow } from "./chain";
 import type { config as Config } from "./config";
 import type { ReadPrices } from "./feed";
+import { changes, type HoldingStore, minimums } from "./holdings";
 import { topTraded, usdPrices, WSOL } from "./jupiter";
 import { nextAction, needsSamples } from "./lifecycle";
 import { eligible } from "./listing";
@@ -17,10 +18,13 @@ export class Keeper {
   private listed: string[] = [];
   private live: RoundRow[] = [];
   private warned = new Set<string>();
+  /** When to take the next $WIG snapshot. */
+  private snapshotAt: number | null = null;
 
   constructor(
     private chain: Chain,
     private store: SampleStore,
+    private holdings: HoldingStore,
     private readPrices: ReadPrices,
     private cfg: typeof Config,
     /** Fixed mints instead of the listing filter, for local end-to-end runs. */
@@ -139,6 +143,46 @@ export class Keeper {
     }
   }
 
+  /**
+   * Snapshots everyone's $WIG about once an hour and posts each wallet's 24h minimum. The moment is random
+   * within half an hour of due, so nobody can hold $WIG just for the snapshots.
+   */
+  async trackHoldings() {
+    const { snapshotSeconds, holdWindow, minHolding } = this.cfg;
+    const now = await this.chain.now();
+    const { wigMint, wigPrice, wigDecimals } = await this.chain.config();
+    const mint = wigMint.toBase58();
+    const last = this.holdings.latest(mint);
+    if (last !== null) {
+      this.snapshotAt ??= last + Math.round(snapshotSeconds * (0.5 + Math.random()));
+      if (now < this.snapshotAt) return;
+    }
+    const posted = await this.chain.holdings();
+    const earlier = this.holdings.all(mint);
+    const known = new Set([...posted.keys(), ...(earlier.at(-1)?.balances.keys() ?? [])]);
+    const { balances, full } = await this.chain.wigBalances(wigMint, [...known]);
+    const snapshot = { ts: now, balances };
+    this.holdings.add(mint, snapshot);
+    this.holdings.prune(now - 3 * holdWindow);
+    this.snapshotAt = null;
+    log(`$WIG snapshot: ${balances.size} wallets${full ? "" : ". This RPC can't list every holder, so wallets that never called may be missing"}`);
+
+    const price = BigInt(wigPrice.toString());
+    if (price === 0n) return;
+    const threshold = (minHolding * 10n ** BigInt(wigDecimals) * BigInt(WIG_PRICE_SCALE)) / price;
+    const due = changes(minimums([...earlier, snapshot], now, holdWindow, snapshotSeconds), posted, threshold);
+    const me = this.chain.signer.publicKey;
+    const post = (batch: typeof due) => async () =>
+      this.chain.send(...(await Promise.all(batch.map(({ user, amount, close }) =>
+        close ? this.chain.ix.closeHolding(me, new PublicKey(user)) : this.chain.ix.setHolding(me, new PublicKey(user), amount)))));
+    for (let i = 0; i < due.length; i += 8) {
+      const batch = due.slice(i, i + 8);
+      if (await this.attempt(`post 24h $WIG minimum of ${batch.length} wallets`, post(batch))) continue;
+      // One wallet can fail alone, for example by placing a call while its holding is being closed.
+      for (const one of batch) await this.attempt(`post 24h $WIG minimum of ${one.user}`, post([one]));
+    }
+  }
+
   /** Reclaims rent from empty and long-finished rounds. */
   async cleanUp() {
     const now = await this.chain.now();
@@ -232,6 +276,7 @@ export class Keeper {
       this.every(60, "listing", () => this.refreshListing()),
       this.every(sampleSeconds, "create", () => this.createRounds()),
       this.every(Math.min(30, 3 * sampleSeconds), "release", () => this.releaseCapacity()),
+      this.every(Math.min(60, this.cfg.snapshotSeconds / 4), "holdings", () => this.trackHoldings()),
       this.every(30, "epochs", () => this.runEpochs()),
       this.every(60, "wig price", () => this.postWigPrice()),
       this.every(300, "clean up", () => this.cleanUp()),

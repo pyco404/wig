@@ -1,3 +1,4 @@
+import { changes, HoldingStore, minimums, type Snapshot } from "../src/holdings";
 import * as anchor from "@coral-xyz/anchor";
 import type { RoundAccount } from "@wig/client";
 import { describe, expect, it } from "vitest";
@@ -145,5 +146,67 @@ describe("fee swaps", () => {
     expect(() => checkQuote(quote({ outAmount: "0", otherAmountThreshold: "0" }))).toThrow();
     expect(() => checkQuote(quote({ priceImpactPct: "0.0101" }))).toThrow("impact");
     expect(() => checkQuote(quote({ priceImpactPct: "oops" }))).toThrow("impact");
+  });
+});
+
+describe("24h $WIG minimum", () => {
+  const H = 3600;
+  const now = 100 * H;
+  /** Snapshots at every hour from 24h ago to now, with the balance `at(hoursAgo)`. */
+  const hourly = (at: (hoursAgo: number) => bigint, from = 24): Snapshot[] =>
+    Array.from({ length: from + 1 }, (_, i) => from - i).map((ago) => {
+      const held = at(ago);
+      return { ts: now - ago * H, balances: new Map(held ? [["a", held]] : []) };
+    });
+  const run = (s: Snapshot[]) => minimums(s, now, 24 * H, H);
+
+  it("takes the lowest balance in the window", () => {
+    expect(run(hourly((ago) => (ago === 7 ? 40n : 100n)))).toEqual({ complete: true, min: new Map([["a", 40n]]) });
+  });
+
+  it("counts a missing wallet as zero, so buying or selling inside the window gives nothing", () => {
+    expect(run(hourly((ago) => (ago > 23 ? 0n : 100n))).min.get("a") ?? 0n).toBe(0n);
+    expect(run(hourly((ago) => (ago === 3 ? 0n : 100n))).min.get("a")).toBe(0n);
+  });
+
+  it("ignores dips from before the window", () => {
+    expect(run(hourly((ago) => (ago > 24 ? 1n : 100n), 30)).min.get("a")).toBe(100n);
+  });
+
+  it("uses the last snapshot from before the window when none falls on its start", () => {
+    const shifted = hourly((ago) => (ago === 24 ? 5n : 100n)).map((s) => ({ ...s, ts: s.ts - 600 }));
+    expect(run(shifted)).toEqual({ complete: true, min: new Map([["a", 5n]]) });
+  });
+
+  it("is incomplete with short history or a long hole", () => {
+    expect(run(hourly(() => 100n, 23)).complete).toBe(false);
+    expect(run(hourly(() => 100n).filter((s) => s.ts < now - 10 * H || s.ts > now - 5 * H)).complete).toBe(false);
+    expect(run([]).complete).toBe(false);
+  });
+
+  it("posts new wallets over the threshold, changes and closures", () => {
+    const min = new Map([["new", 50n], ["dust", 9n], ["up", 30n], ["same", 5n], ["busy", 0n]]);
+    const posted = new Map([["up", { amount: 20n, used: 0n }], ["same", { amount: 5n, used: 0n }], ["gone", { amount: 7n, used: 0n }], ["busy", { amount: 7n, used: 3n }]]);
+    expect(changes({ complete: true, min }, posted, 10n)).toEqual([
+      { user: "up", amount: 30n, close: false }, { user: "gone", amount: 0n, close: true },
+      { user: "busy", amount: 0n, close: false }, { user: "new", amount: 50n, close: false },
+    ]);
+  });
+
+  it("with incomplete history, only ever lowers holdings", () => {
+    const min = new Map([["new", 50n], ["up", 30n], ["down", 5n]]);
+    const posted = new Map([["up", { amount: 20n, used: 0n }], ["down", { amount: 20n, used: 0n }]]);
+    expect(changes({ complete: false, min }, posted, 0n)).toEqual([{ user: "down", amount: 5n, close: false }]);
+  });
+
+  it("stores and prunes snapshots, including empty ones", () => {
+    const store = new HoldingStore(":memory:");
+    expect(store.latest("m")).toBeNull();
+    store.add("m", { ts: 1, balances: new Map([["a", 2n ** 60n]]) });
+    store.add("m", { ts: 2, balances: new Map() });
+    expect(store.latest("m")).toBe(2);
+    expect(store.all("m")).toEqual([{ ts: 1, balances: new Map([["a", 2n ** 60n]]) }, { ts: 2, balances: new Map() }]);
+    store.prune(2);
+    expect(store.all("m").map((s) => s.ts)).toEqual([2]);
   });
 });

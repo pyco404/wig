@@ -3,6 +3,7 @@ import { Chain } from "./chain";
 import { assertNotMainnet, config, loadKeypair } from "./config";
 import { readFeed } from "./feed";
 import { retryFetch } from "./http";
+import { HoldingStore } from "./holdings";
 import { Keeper } from "./keeper";
 import { SampleStore } from "./twap";
 
@@ -15,4 +16,4 @@ if (!onChain.keeper.equals(chain.signer.publicKey)) {
 }
 const readPrices = (mints: string[]) => readFeed(mints, config.maxDeviation);
 console.log(`Keeper ${chain.signer.publicKey} on ${config.rpcUrl}`);
-await new Keeper(chain, new SampleStore(config.dbPath), readPrices, config).run();
+await new Keeper(chain, new SampleStore(config.dbPath), new HoldingStore(config.dbPath), readPrices, config).run();

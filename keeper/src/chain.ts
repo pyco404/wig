@@ -1,8 +1,12 @@
+import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import {
   ComputeBudgetProgram, PublicKey, SYSVAR_CLOCK_PUBKEY, Transaction, type Connection, type Keypair,
   type TransactionInstruction,
 } from "@solana/web3.js";
-import { getProgram, instructions, pda, positionFilters, roundFilters, variant, type RoundAccount, type StatusName } from "@wig/client";
+import { getProgram, instructions, pda, positionFilters, roundFilters, variant, type RoundAccount, type StatusName, tokenAmount, wigAta } from "@wig/client";
+
+/** Token accounts start with mint (32 bytes), owner (32), amount (8). */
+const OWNER_AND_AMOUNT = { offset: 32, length: 40 };
 
 export type RoundRow = { key: PublicKey; account: RoundAccount };
 
@@ -41,6 +45,50 @@ export class Chain {
       });
     }
     return out;
+  }
+
+  /** Holding accounts by wallet. */
+  async holdings(): Promise<Map<string, { amount: bigint; used: bigint }>> {
+    const rows = await this.program.account.holding.all();
+    return new Map(rows.map(({ account: a }) =>
+      [a.user.toBase58(), { amount: BigInt(a.amount.toString()), used: BigInt(a.capacityUsed.toString()) }]));
+  }
+
+  /**
+   * $WIG by wallet, across all its token accounts. Needs an RPC that indexes token accounts. Without one,
+   * `full` is false and only the largest holders, everyone who has called, and `known` wallets are covered.
+   */
+  async wigBalances(mint: PublicKey, known: string[]): Promise<{ balances: Map<string, bigint>; full: boolean }> {
+    const balances = new Map<string, bigint>();
+    const count = (owner: PublicKey, amount: bigint) => {
+      // Program-owned addresses, such as liquidity pools, can't place calls.
+      if (amount > 0n && PublicKey.isOnCurve(owner)) balances.set(owner.toBase58(), (balances.get(owner.toBase58()) ?? 0n) + amount);
+    };
+    const tokenProgram = (await this.connection.getAccountInfo(mint))!.owner;
+    try {
+      const rows = await this.connection.getProgramAccounts(tokenProgram, {
+        dataSlice: OWNER_AND_AMOUNT,
+        filters: [
+          { memcmp: { offset: 0, bytes: mint.toBase58() } },
+          ...(tokenProgram.equals(TOKEN_PROGRAM_ID) ? [{ dataSize: 165 }] : []),
+        ],
+      });
+      for (const { account: { data } } of rows) count(new PublicKey(data.subarray(0, 32)), data.readBigUInt64LE(32));
+      return { balances, full: true };
+    } catch (e) {
+      if (!/secondary index|unavailable|disabled|not (supported|available)/i.test((e as Error).message)) throw e;
+    }
+    const callers = (await this.program.account.position.all()).map((p) => p.account.user.toBase58());
+    const largest = await this.connection.getTokenLargestAccounts(mint).then((r) => r.value.map((v) => v.address), () => []);
+    const users = [...new Set([...known, ...callers])].map((u) => new PublicKey(u));
+    const accounts = new Map([...largest, ...users.map((u) => wigAta(mint, u, tokenProgram))].map((k) => [k.toBase58(), k]));
+    const keys = [...accounts.values()];
+    for (let i = 0; i < keys.length; i += 100) {
+      for (const info of await this.connection.getMultipleAccountsInfo(keys.slice(i, i + 100))) {
+        if (info && info.data.length >= 72) count(new PublicKey(info.data.subarray(32, 64)), tokenAmount(info.data));
+      }
+    }
+    return { balances, full: false };
   }
 
   config = () => this.program.account.config.fetch(pda.config());

@@ -27,6 +27,11 @@ export const config = {
   sampleSeconds: num("SAMPLE_SECONDS", 10),
   maxDeviation: num("MAX_SOURCE_DEVIATION", 0.1),
   retentionDays: num("ROUND_RETENTION_DAYS", 30),
+  /** Boost counts the lowest $WIG balance over this window, sampled about once per interval. */
+  holdWindow: num("HOLD_WINDOW_SECONDS", 86400),
+  snapshotSeconds: num("SNAPSHOT_SECONDS", 3600),
+  /** Lamport value a wallet's 24h minimum needs before the keeper pays for its holding account. */
+  minHolding: BigInt(Math.round(num("MIN_HOLDING_SOL", 0.05) * 1e9)),
   dbPath: str("DB_PATH", "./keeper.db"),
   distribution: {
     chunks: num("SWAP_CHUNKS", 6),
