@@ -1,7 +1,7 @@
 import { Connection } from "@solana/web3.js";
 import { serveApi } from "./api";
 import { Chain } from "./chain";
-import { assertNotMainnet, config, loadKeypair } from "./config";
+import { assertNotMainnet, assertPayoutLimits, config, loadKeypair } from "./config";
 import { geckoBars } from "./gecko";
 import { PriceHistory } from "./history";
 import { HoldingStore } from "./holdings";
@@ -17,6 +17,8 @@ import { SampleStore } from "./twap";
 const connection = new Connection(config.rpcUrl, { commitment: "confirmed", fetch: pacedFetch(config.rpcPerSecond) as typeof fetch, disableRetryOnRateLimit: true });
 await assertNotMainnet(connection);
 const chain = new Chain(connection, loadKeypair());
+// Refuses to run against a vault allowed to pay more than mainnet's limits on mainnet.
+await assertPayoutLimits(connection, (await chain.house()).params);
 const onChain = await chain.config();
 if (!onChain.keeper.equals(chain.signer.publicKey)) {
   throw new Error(`Config expects keeper ${onChain.keeper}, but KEEPER_KEYPAIR is ${chain.signer.publicKey}`);

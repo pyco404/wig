@@ -16,6 +16,7 @@ import { MAJORS, readPyth } from "../src/majors";
 import { deepestPool } from "../src/market";
 import { TokenStore, toPublic, type TokenRow } from "../src/tokens";
 import { readCall, serveApi } from "../src/api";
+import { checkPayoutLimits } from "../src/config";
 import { OddsStore } from "../src/odds-store";
 import { PriceHistory } from "../src/history";
 import type { Outcome } from "../src/odds";
@@ -394,6 +395,19 @@ describe("calls", () => {
     const { requests } = await run((ts) => (ts < 2000 ? 1 : ts < 2100 ? 0.4 : 1), { until: 2500 });
     expect(requests.filter((ts) => ts >= 1100 && ts < 1900).length).toBe(80);
     expect(requests.filter((ts) => ts >= 2010 && ts < 2100 && ts % 10 === 5).length).toBe(9);
+  });
+});
+
+describe("mainnet payout limits", () => {
+  const MAINNET = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d", DEVNET = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
+  const limits = (maxPayoutBps: number, maxTokenDailyBps: number) => ({ maxPayoutBps, maxTokenDailyBps });
+  it("refuses more than 1% per call or 3% per token a day on mainnet, and allows 10% of each on devnet", () => {
+    expect(() => checkPayoutLimits(MAINNET, limits(1_000, 300))).toThrow(/one call .* at most 1%/i);
+    expect(() => checkPayoutLimits(MAINNET, limits(101, 300))).toThrow();
+    expect(() => checkPayoutLimits(MAINNET, limits(100, 1_000))).toThrow(/one token .* at most 3%/i);
+    expect(() => checkPayoutLimits(MAINNET, limits(100, 301))).toThrow();
+    expect(() => checkPayoutLimits(MAINNET, limits(100, 300))).not.toThrow();
+    expect(() => checkPayoutLimits(DEVNET, limits(1_000, 1_000))).not.toThrow();
   });
 });
 

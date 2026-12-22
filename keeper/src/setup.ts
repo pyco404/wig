@@ -1,12 +1,12 @@
-// Setup after a deploy or upgrade. Safe to re-run: creates the on-chain config, the vault and the $WIG boost pot, tops
-// the vault up to VAULT_SOL, and closes accounts left from rounds. Creates a test $WIG mint if none is given.
+// Setup after a deploy or upgrade. Safe to re-run: creates the on-chain config, the vault and the $WIG boost pot, sets
+// the payout limits from MAX_PAYOUT_PCT and MAX_TOKEN_DAILY_PCT, tops the vault up to VAULT_SOL, and closes accounts left from rounds. Creates a test $WIG mint if none is given.
 import { existsSync } from "node:fs";
 import { utils } from "@coral-xyz/anchor";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { createMint, getOrCreateAssociatedTokenAccount, mintTo } from "@solana/spl-token";
 import { pda, PROGRAM_ID } from "@wig/client";
 import { Chain } from "./chain";
-import { assertNotMainnet, config, loadKeypair } from "./config";
+import { assertNotMainnet, assertPayoutLimits, config, loadKeypair } from "./config";
 
 const connection = new Connection(config.rpcUrl, "confirmed");
 await assertNotMainnet(connection);
@@ -45,6 +45,18 @@ if (await connection.getAccountInfo(pda.house())) console.log("Vault already exi
 else {
   await chain.send(await chain.ix.initHouse(me));
   console.log("Created the vault.");
+}
+// Payout limits: MAX_PAYOUT_PCT of the vault per call, MAX_TOKEN_DAILY_PCT per token per day. Open calls on one token
+// must be allowed at least as much as one call.
+{
+  const payoutBps = Math.round(config.maxPayoutPct * 100), dailyBps = Math.round(config.maxTokenDailyPct * 100);
+  await assertPayoutLimits(connection, { maxPayoutBps: payoutBps, maxTokenDailyBps: dailyBps });
+  const { params } = await chain.house();
+  if (params.maxPayoutBps !== payoutBps || params.maxTokenDailyBps !== dailyBps) {
+    const tokenOpenBps = Math.max(params.maxTokenOpenBps, payoutBps);
+    await chain.send(await chain.ix.updateHouse(me, { ...params, maxPayoutBps: payoutBps, maxTokenOpenBps: tokenOpenBps, maxTokenDailyBps: dailyBps }));
+    console.log(`Limits now: one call ${payoutBps / 100}% of the vault, one token ${dailyBps / 100}% a day${tokenOpenBps !== params.maxTokenOpenBps ? `, open calls on one token ${tokenOpenBps / 100}%` : ""}.`);
+  }
 }
 // Tops the vault's capital up to VAULT_SOL from the admin wallet, keeping 0.5 SOL there for fees.
 const wanted = BigInt(Math.round(Number(process.env.VAULT_SOL ?? 100) * 1e9));

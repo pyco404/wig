@@ -25,6 +25,10 @@ export const config = {
   apiHost: str("API_HOST", "127.0.0.1"),
   /** Needed whenever the API listens beyond this machine: the app sends it as a bearer token. */
   apiToken: process.env.KEEPER_API_TOKEN || null,
+  /** Setup only: the most one call may pay, in % of the vault. 1 by default; devnet may set up to 10 (with the devnet program build). */
+  maxPayoutPct: num("MAX_PAYOUT_PCT", 1),
+  /** Setup only: the most one token's calls may pay in a UTC day, paid plus still open, in % of the vault. 3 by default. */
+  maxTokenDailyPct: num("MAX_TOKEN_DAILY_PCT", 3),
   wigPriceMint: process.env.WIG_PRICE_MINT || null,
   wigPriceSol: num("WIG_PRICE_SOL", 0),
   /** Tokens whose prices are always recorded, for odds: the busiest of each kind over 24 hours, plus majors. */
@@ -98,9 +102,26 @@ export function loadKeypair(path = str("KEEPER_KEYPAIR")): Keypair {
   return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(text)));
 }
 
+const MAINNET_GENESIS = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+/** The most mainnet allows, in basis points of the vault: 1% per call, 3% per token per day. Devnet may allow more, for testing. */
+export const MAINNET_MAX_PAYOUT_BPS = 100;
+export const MAINNET_MAX_TOKEN_DAILY_BPS = 300;
+
+/** Refuses payout limits above mainnet's on mainnet. */
+export function checkPayoutLimits(genesisHash: string, l: { maxPayoutBps: number; maxTokenDailyBps: number }) {
+  if (genesisHash !== MAINNET_GENESIS) return;
+  if (l.maxPayoutBps > MAINNET_MAX_PAYOUT_BPS)
+    throw new Error(`One call may pay ${l.maxPayoutBps / 100}% of the vault, but mainnet allows at most ${MAINNET_MAX_PAYOUT_BPS / 100}%. Set MAX_PAYOUT_PCT=1 and run setup.`);
+  if (l.maxTokenDailyBps > MAINNET_MAX_TOKEN_DAILY_BPS)
+    throw new Error(`One token may pay ${l.maxTokenDailyBps / 100}% of the vault a day, but mainnet allows at most ${MAINNET_MAX_TOKEN_DAILY_BPS / 100}%. Set MAX_TOKEN_DAILY_PCT=3 and run setup.`);
+}
+export async function assertPayoutLimits(connection: { getGenesisHash(): Promise<string> }, l: { maxPayoutBps: number; maxTokenDailyBps: number }) {
+  checkPayoutLimits(await connection.getGenesisHash(), l);
+}
+
 /** The MVP must never touch mainnet with a signer. */
 export async function assertNotMainnet(connection: { getGenesisHash(): Promise<string> }) {
-  if ((await connection.getGenesisHash()) === "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d") {
+  if ((await connection.getGenesisHash()) === MAINNET_GENESIS) {
     throw new Error("RPC_URL points at mainnet. This build only runs on devnet or localnet.");
   }
 }
