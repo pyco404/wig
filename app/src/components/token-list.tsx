@@ -2,18 +2,17 @@
 import Link from "next/link";
 import { useId, useMemo, useState } from "react";
 import { age, compactUsd, pct } from "@/lib/format";
-import { expiriesOf } from "@/lib/game";
 import { type Filter, launchpads, matching, TABS, tokensPage } from "@/lib/tabs";
-import type { Round, Token } from "@/lib/types";
+import type { Token } from "@/lib/types";
 import { Avatar, Empty, PadIcon } from "./ui";
 
 export const isMint = (s: string) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s);
 
-/** Rows shown on the Rounds page below 1280px, where the list sits above the round. */
+/** Rows shown on the Call page below 1280px, where the list sits above the token. */
 const TOP = 5;
 
-export function TokenList({ mints, tokens, rounds, selected, onSelect, loading, failed, onClose, full, filter, onFilter, className = "" }: {
-  mints: string[]; tokens?: Map<string, Token>; rounds: Round[]; selected: string | null;
+export function TokenList({ mints, tokens, selected, onSelect, loading, failed, onClose, full, filter, onFilter, className = "" }: {
+  mints: string[]; tokens?: Map<string, Token>; selected: string | null;
   onSelect: (mint: string) => void; loading: boolean; failed: boolean; className?: string;
   /** Set in the search dialog: fills it and adds a close button. */
   onClose?: () => void;
@@ -25,11 +24,6 @@ export function TokenList({ mints, tokens, rounds, selected, onSelect, loading, 
   const [query, setQuery] = useState("");
   const title = useId();
   const q = query.trim();
-  const openRounds = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const r of rounds) if (r.status === "open" && expiriesOf(tokens?.get(r.mint)).includes(r.duration)) m.set(r.mint, (m.get(r.mint) ?? 0) + 1);
-    return m;
-  }, [rounds, tokens]);
   const rows = useMemo(
     () =>
       // A search looks through everything.
@@ -88,7 +82,6 @@ export function TokenList({ mints, tokens, rounds, selected, onSelect, loading, 
       <ul className={`-mx-1 space-y-1 p-1 ${onClose ? "overflow-y-auto" : full ? "" : "xl:overflow-y-auto"}`}>
         {!loading && rows.map((mint, i) => {
           const t = tokens?.get(mint);
-          const n = openRounds.get(mint) ?? 0;
           const change24h = t?.change24h ?? 0;
           return (
             <li key={mint} className={!onClose && !full && i >= TOP ? "max-xl:hidden" : ""}>
@@ -107,7 +100,6 @@ export function TokenList({ mints, tokens, rounds, selected, onSelect, loading, 
                       <span className="truncate">{t?.launchpad ? t.launchpad.name : t?.category === "majors" ? t.name : `${age(t?.createdAt ?? null)} · ${compactUsd(t?.liquidity ?? null)}`}</span>
                       {t?.launchpad && <span className="shrink-0">· {age(t.createdAt)}</span>}
                     </span>
-                    <span className="shrink-0">{n} open</span>
                   </span>
                   {t?.launchpad && <span className="pair block truncate">{t.quote && `paired with ${t.quote.symbol} · `}{compactUsd(t.liquidity)}</span>}
                 </span>

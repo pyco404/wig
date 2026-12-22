@@ -16,7 +16,7 @@ const Tip = ({ children }: { children: ReactNode }) => (
   <span aria-hidden className="pointer-events-none absolute top-1/2 left-full z-50 ml-3 hidden -translate-y-1/2 rounded-lg border border-line bg-panel px-2.5 py-1.5 text-sm whitespace-nowrap text-ink shadow-lg group-hover:block group-focus-visible:block xl:!hidden">{children}</span>
 );
 
-/** The page of all tokens belongs to Rounds. */
+/** The page of all tokens belongs to Call. */
 const isCurrent = (path: string, href: string) => path === href || (path === "/tokens" && href === "/");
 
 /** True while an on-screen keyboard covers part of the page. */
@@ -55,7 +55,7 @@ function MobileBar() {
   if (keyboard) return null;
   return (
     <div className="mobile-bar pointer-events-none fixed inset-x-0 z-40 flex gap-3 px-4 md:hidden">
-      <nav aria-label="Main" className="glass pointer-events-auto grid h-16 flex-1 grid-cols-4 rounded-full px-1.5">
+      <nav aria-label="Main" className="glass pointer-events-auto grid h-16 flex-1 grid-cols-5 rounded-full px-1">
         {NAV.map(({ id, label, icon: Icon, href, active: filled }) => {
           const active = isCurrent(path, href);
           return (

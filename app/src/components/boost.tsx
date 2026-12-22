@@ -17,14 +17,14 @@ export function Boost() {
   const stats: [string, string, string][] | undefined = boost && [
     ["Boost pot", `${units(boost.pot, boost.wigDecimals, true)} $WIG`, `~${sol(wigValue(boost.pot, boost.wigPriceRaw, boost.wigDecimals))} SOL. Goes to the current epoch when it closes`],
     [`Epoch ${boost.epoch.id} closes in`, now ? span(boost.epoch.endTs - now) : "–", "A new epoch starts every 24 hours"],
-    ["Won this epoch", `${sol(boost.epoch.totalWin)} SOL`, "By everyone, in rounds settled so far"],
+    ["Won this epoch", `${sol(boost.epoch.totalWin)} SOL`, "Paid to every hit so far"],
     ["Your boost", publicKey ? (holding ? (holding.low > 0n ? times(holding.multiplier) : "None yet") : "–") : "Not signed in",
       !holding ? "Sign in to see yours" : holding.low > 0n ? `You hold ${held}% of all $WIG. ${sol(holding.used)} of ${sol(holding.value)} SOL of it in use` : "Hold $WIG for 24 hours to get one"],
   ];
   return (
     <section id="boost" aria-labelledby="boost-title" className="scroll-mt-4 space-y-4 pt-4">
       <h2 id="boost-title" className="text-2xl font-bold">$WIG Boost</h2>
-      <p className="max-w-[65ch] text-muted">60% of $WIG creator fees buy $WIG for the boost pot. Every day it&apos;s shared among winners who hold $WIG, by how much SOL they won. Nothing is locked.</p>
+      <p className="max-w-[65ch] text-muted">60% of $WIG creator fees, and half of what the vault holds above its reserve each week, buy $WIG for the boost pot. Every day it&apos;s shared among hits by callers who hold $WIG, by how much SOL they won. Nothing is locked.</p>
       {stats ? (
         <dl className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
           {stats.map(([label, value, note]) => (
@@ -59,15 +59,15 @@ export function Boost() {
         <h3 className="text-lg font-bold">How your share is worked out</h3>
         <p className="num rounded-[10px] border border-line bg-bg p-3 text-sm">your boost = your weight ÷ all winners' weight × pot</p>
         <ul className="max-w-[70ch] list-disc space-y-2 pl-5 text-sm text-muted">
-          <li>Your weight is the SOL you won, before the 1% fee, times your multiplier. Wins count up to the value of your 24h low.</li>
-          <li>Your $WIG counts once: each open call sets aside up to its at-risk, and each win up to what it won, until its boost is claimed or expires. Losing calls give theirs back when the round ends.</li>
+          <li>Your weight is what a hit paid, at-risk times its multiplier, times your boost multiplier. It counts up to the value of your 24h low.</li>
+          <li>Your $WIG counts once: each open call sets aside up to its at-risk, and each win up to what it won, until its boost is claimed or expires. Calls that miss, refund or void give theirs back when they settle.</li>
           <li>The more of all $WIG you hold, the higher your multiplier, up to 2x.</li>
           <li>Losing calls and refunds get no boost.</li>
           <li>Your 24h low is checked when you call and again when you claim. The lower value counts.</li>
           <li>Boost on a win is worth up to {boost ? boost.ratioBps / 100 : "–"}% of that win. Anything above goes to the next pot.</li>
           <li>One wallet can receive up to {boost ? sol(boost.cap) : "–"} SOL worth of boost per epoch.</li>
           <li>Boost is paid in $WIG to your wallet.</li>
-          <li>A win counts in the epoch its round settles in.</li>
+          <li>A hit counts in the epoch it settles in. Boost on one hit is at most half of what it paid.</li>
           <li>You have 7 days to claim once an epoch is funded. What&apos;s left goes back into the pot.</li>
         </ul>
         <p className="text-sm text-muted">Boost pot account: <span className="num break-all text-ink">{pda.boostWig().toBase58()}</span></p>

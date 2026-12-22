@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ArrowUpDown, Layers, Search, Trophy, Wallet, type LucideIcon } from "lucide-react";
+import { Landmark, Layers, Search, Target, Trophy, Wallet, type LucideIcon } from "lucide-react";
 
 /** `active`: the filled icon the mobile bar shows for the current page. */
 export type NavItem = { id: string; label: string; icon: LucideIcon; href: string; active: ReactNode };
@@ -14,9 +14,10 @@ const WalletFilled = () => (
 
 /** Shared by the mobile bar, the tablet rail and the desktop sidebar. */
 export const NAV: NavItem[] = [
-  { id: "rounds", label: "Rounds", icon: ArrowUpDown, href: "/", active: <ArrowUpDown size={28} aria-hidden /> },
+  { id: "call", label: "Call", icon: Target, href: "/", active: <Target size={28} aria-hidden strokeWidth={2.5} /> },
   { id: "calls", label: "My calls", icon: Layers, href: "/calls", active: <Layers size={28} aria-hidden className="[&>path:first-child]:fill-current" /> },
   { id: "leaderboard", label: "Leaderboard", icon: Trophy, href: "/leaderboard", active: <Trophy size={28} aria-hidden className="fill-current" /> },
+  { id: "vault", label: "Vault", icon: Landmark, href: "/vault", active: <Landmark size={28} aria-hidden strokeWidth={2.5} /> },
   { id: "wallet", label: "Wallet", icon: Wallet, href: "/wallet", active: <WalletFilled /> },
 ];
 /** Opens the token search instead of a page. */

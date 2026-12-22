@@ -21,8 +21,8 @@ const query = ({ tab, launchpad }: Filter) => {
   return q.size ? `?${q}` : "";
 };
 export const tokensPage = (f: Filter) => `/tokens${query(f)}`;
-/** The Rounds page at the token's panel, with the filter the visitor was using. */
-export const roundsPage = () => `/${query(read(new URLSearchParams(location.search)))}#token`;
+/** The Call page at the token's panel, with the filter the visitor was using. */
+export const callPage = () => `/${query(read(new URLSearchParams(location.search)))}#token`;
 
 /** The filter, kept in the URL so a link or a reload shows the same list. Needs a Suspense boundary above it. */
 export function useFilter(): [Filter, (next: Filter) => void] {

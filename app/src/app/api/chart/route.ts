@@ -1,13 +1,14 @@
 import { cached, getJson, isMint } from "@/lib/server";
 
 const BASE = "https://api.geckoterminal.com/api/v2/networks/solana";
-/** Candle size and count for each expiry: at least twice the round's length of history. */
+/** Candle size and count for each deadline: about twice its length of history. */
 const VIEWS: Record<string, [unit: string, aggregate: number, limit: number, ttl: number]> = {
-  "900": ["minute", 1, 60, 30],
   "3600": ["minute", 1, 120, 30],
+  "7200": ["minute", 1, 240, 30],
   "14400": ["minute", 5, 96, 60],
+  "21600": ["minute", 5, 144, 60],
+  "43200": ["minute", 15, 96, 120],
   "86400": ["minute", 15, 192, 120],
-  "604800": ["hour", 1, 336, 300],
 };
 
 export async function GET(req: Request) {

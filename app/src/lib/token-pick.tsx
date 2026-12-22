@@ -2,12 +2,12 @@
 import { useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import { TokenSearch } from "@/components/token-search";
-import { roundsPage } from "./tabs";
+import { callPage } from "./tabs";
 
 type Pick = { picked: string | null; pick(mint: string): void; searching: boolean; openSearch(): void };
 const Context = createContext<Pick | null>(null);
 
-/** The token shown on Rounds. Kept above the pages so the search can set it from anywhere. */
+/** The token shown on Call. Kept above the pages so the search can set it from anywhere. */
 export function useTokenPick(): Pick {
   const p = useContext(Context);
   if (!p) throw new Error("useTokenPick needs TokenPickProvider");
@@ -24,7 +24,7 @@ export function TokenPickProvider({ children }: { children: ReactNode }) {
     <Context.Provider value={value}>
       {children}
       {searching && (
-        <TokenSearch selected={picked} onClose={() => setSearching(false)} onSelect={(mint) => { pick(mint); setSearching(false); router.push(roundsPage()); }} />
+        <TokenSearch selected={picked} onClose={() => setSearching(false)} onSelect={(mint) => { pick(mint); setSearching(false); router.push(callPage()); }} />
       )}
     </Context.Provider>
   );

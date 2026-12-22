@@ -10,8 +10,8 @@ type KeeperToken = {
   mint: string; liquidity_usd: number | null; category: Category; launchpad: Launchpad | null; quote_asset: Token["quote"];
 };
 const KEEPER = process.env.KEEPER_API_URL ?? "http://127.0.0.1:8787";
-/** Must match the keeper's MIN_LIQUIDITY_USD, which decides who gets rounds. This only decides what's listed. */
-const FLOOR = Number(process.env.MIN_LIQUIDITY_USD || 8000);
+/** Must match the keeper's CALL_MIN_LIQUIDITY_USD, which decides what can be called. This only decides what's listed. */
+const FLOOR = Number(process.env.MIN_LIQUIDITY_USD || 20000);
 /** The keeper decides categories. This is the same age limit, for when it can't be reached. */
 const NEW_SECONDS = 30 * 86400;
 

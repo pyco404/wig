@@ -9,8 +9,11 @@ const PAD = { top: 12, right: 84, bottom: 24, left: 4 };
 const label = (t: number, long: boolean) =>
   new Date(t * 1000).toLocaleString("en-US", long ? { month: "short", day: "numeric" } : { hour: "2-digit", minute: "2-digit", hour12: false });
 
-/** Price history as a single line, with the round's start price as a dashed reference once it is set. */
-export function PriceChart({ points, startPrice, symbol }: { points: Point[]; startPrice: number | null; symbol: string }) {
+/** A dashed reference line across the chart, such as a call's target. */
+export type Level = { price: number; label: string; tone: "ink" | "up" | "down" };
+
+/** Price history as a single line, with dashed reference lines. */
+export function PriceChart({ points, levels = [], symbol }: { points: Point[]; levels?: Level[]; symbol: string }) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [at, setAt] = useState<number | null>(null);
@@ -22,12 +25,12 @@ export function PriceChart({ points, startPrice, symbol }: { points: Point[]; st
 
   const [t0, t1] = [points[0].t, points[points.length - 1].t];
   const values = points.map((p) => p.p);
-  // Keep the start line in view, unless it is so far off that it would flatten the price.
+  // Keep reference lines in view, unless one is so far off that it would flatten the price.
   const [min, max] = [Math.min(...values), Math.max(...values)];
   const range = max - min || max * 0.02;
-  const showStart = startPrice !== null && startPrice > min - range && startPrice < max + range;
-  const lo = Math.min(min, showStart ? startPrice : min) - range * 0.06;
-  const hi = Math.max(max, showStart ? startPrice : max) + range * 0.06;
+  const shown = levels.filter((l) => l.price > min - 3 * range && l.price < max + 3 * range);
+  const lo = Math.min(min, ...shown.map((l) => l.price)) - range * 0.06;
+  const hi = Math.max(max, ...shown.map((l) => l.price)) + range * 0.06;
   const right = Math.max(width - PAD.right, 1);
   const x = (t: number) => PAD.left + ((t - t0) / (t1 - t0 || 1)) * (right - PAD.left);
   const y = (p: number) => PAD.top + (1 - (p - lo) / (hi - lo)) * (H - PAD.top - PAD.bottom);
@@ -68,12 +71,12 @@ export function PriceChart({ points, startPrice, symbol }: { points: Point[]; st
               textAnchor={f === 0 ? "start" : f === 1 ? "end" : "middle"}>{label(t0 + f * (t1 - t0), long)}</text>
           ))}
           <path d={`${line}L${x(t1)} ${H - PAD.bottom}L${x(t0)} ${H - PAD.bottom}Z`} fill="var(--color-accent)" opacity={0.08} />
-          {showStart && (
-            <g>
-              <line x1={PAD.left} x2={right} y1={y(startPrice)} y2={y(startPrice)} stroke="var(--color-ink)" strokeDasharray="4 4" opacity={0.6} />
-              <text x={PAD.left + 4} y={y(startPrice) - 6} fill="var(--color-ink)">start</text>
+          {shown.map((l) => (
+            <g key={l.label}>
+              <line x1={PAD.left} x2={right} y1={y(l.price)} y2={y(l.price)} stroke={`var(--color-${l.tone})`} strokeDasharray="4 4" opacity={0.8} />
+              <text x={PAD.left + 4} y={y(l.price) + (l.price >= points[points.length - 1].p ? -6 : 14)} fill={`var(--color-${l.tone})`}>{l.label} {usd(l.price)}</text>
             </g>
-          )}
+          ))}
           <path d={line} fill="none" stroke="var(--color-accent)" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
           <circle cx={x((hover ?? last).t)} cy={y((hover ?? last).p)} r={4} fill="var(--color-accent)" stroke="var(--color-panel)" strokeWidth={2} />
           {hover && <line x1={x(hover.t)} x2={x(hover.t)} y1={PAD.top} y2={H - PAD.bottom} stroke="var(--color-muted)" opacity={0.6} />}

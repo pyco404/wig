@@ -3,7 +3,7 @@ import { useRouter } from "next/navigation";
 import { Suspense } from "react";
 import { TokenList } from "@/components/token-list";
 import { useTokenList } from "@/lib/chain";
-import { roundsPage, useFilter } from "@/lib/tabs";
+import { callPage, useFilter } from "@/lib/tabs";
 import { useTokenPick } from "@/lib/token-pick";
 
 export default function TokensPage() {
@@ -16,7 +16,7 @@ function AllTokens() {
   const [filter, setFilter] = useFilter();
   return (
     <main className="mx-auto max-w-[1100px] p-4">
-      <TokenList {...useTokenList()} full filter={filter} onFilter={setFilter} selected={picked} onSelect={(mint) => { pick(mint); router.push(roundsPage()); }} />
+      <TokenList {...useTokenList()} full filter={filter} onFilter={setFilter} selected={picked} onSelect={(mint) => { pick(mint); router.push(callPage()); }} />
     </main>
   );
 }

@@ -1,53 +1,46 @@
 "use client";
-import { useMemo } from "react";
+import { useState } from "react";
 import { Empty, Page } from "@/components/ui";
-import { usePositions, useRounds } from "@/lib/chain";
-import { short, sol } from "@/lib/format";
-import { profit, winner } from "@/lib/game";
+import { useLeaderboard } from "@/lib/chain";
+import { short } from "@/lib/format";
 import { useSession } from "@/lib/session";
+
+const PERIODS = [{ days: 1, label: "24h" }, { days: 7, label: "7 days" }, { days: 0, label: "All time" }];
 
 export default function LeaderboardPage() {
   const me = useSession().publicKey?.toBase58();
-  const rounds = useRounds();
-  const positions = usePositions("all");
-  const rows = useMemo(() => {
-    if (!rounds.data || !positions.data) return null;
-    const byKey = new Map(rounds.data.map((r) => [r.key, r]));
-    const users = new Map<string, { net: bigint; wins: number; calls: number }>();
-    for (const p of positions.data) {
-      const r = byKey.get(p.round);
-      const net = profit(p, r);
-      // Refunds are not wins or losses.
-      if (net === null || (r ? !winner(r) : net === 0n)) continue;
-      const u = users.get(p.user) ?? { net: 0n, wins: 0, calls: 0 };
-      const won = r ? winner(r) === p.side : net > 0n;
-      users.set(p.user, { net: u.net + net, wins: u.wins + (won ? 1 : 0), calls: u.calls + 1 });
-    }
-    return [...users].map(([user, u]) => ({ user, ...u })).sort((a, b) => (b.net > a.net ? 1 : b.net < a.net ? -1 : 0)).slice(0, 100);
-  }, [rounds.data, positions.data]);
-
+  const [days, setDays] = useState(7);
+  const board = useLeaderboard(days);
+  const rows = board.data;
   return (
-    <Page title="Leaderboard" intro="Ranked by net SOL won: winnings minus at-risk lost, across settled rounds. Refunds and boost don't count.">
+    <Page title="Leaderboard" intro="Ranked by profit: SOL back from hits and misses, less what was staked. Refunds, voids and boost don't count.">
+      <div role="group" aria-label="Period" className="flex gap-2">
+        {PERIODS.map((p) => (
+          <button key={p.days} onClick={() => setDays(p.days)} aria-pressed={days === p.days}
+            className={`btn text-sm ${days === p.days ? "border border-accent text-accent" : "border border-line text-muted hover:text-ink"}`}>{p.label}</button>
+        ))}
+      </div>
       <section className="panel overflow-x-auto p-4">
         {rows?.length ? (
           <table className="w-full text-sm">
             <thead className="text-left text-xs text-muted">
-              <tr className="[&>th]:py-2 [&>th]:font-normal"><th className="w-10">#</th><th>Wallet</th><th className="text-right">Net SOL</th><th className="text-right">Win rate</th><th className="text-right">Calls</th></tr>
+              <tr className="[&>th]:py-2 [&>th]:font-normal"><th className="w-10">#</th><th>Wallet</th><th className="text-right">Profit</th><th className="text-right">Hit rate</th><th className="text-right">Calls</th><th className="text-right">Staked</th></tr>
             </thead>
             <tbody className="num">
               {rows.map((r, i) => (
                 <tr key={r.user} className="border-t border-line [&>td]:py-3">
                   <td className="text-muted">{i + 1}</td>
                   <td>{short(r.user)}{r.user === me && <span className="ml-1.5 font-sans text-xs text-accent">you</span>}</td>
-                  <td className={`text-right ${r.net < 0n ? "text-down" : "text-up"}`}>{r.net > 0n ? "+" : ""}{sol(r.net)}</td>
-                  <td className="text-right">{Math.round((r.wins / r.calls) * 100)}%</td>
+                  <td className={`text-right ${r.profit < 0 ? "text-down" : "text-up"}`}>{r.profit > 0 ? "+" : ""}{r.profit.toLocaleString("en-US", { maximumFractionDigits: 3 })} SOL</td>
+                  <td className="text-right">{Math.round((r.hits / r.calls) * 100)}%</td>
                   <td className="text-right">{r.calls}</td>
+                  <td className="text-right">{r.staked.toLocaleString("en-US", { maximumFractionDigits: 2 })} SOL</td>
                 </tr>
               ))}
             </tbody>
           </table>
         ) : (
-          <Empty>{rounds.isError || positions.isError ? "Couldn't load results. Retrying." : rows ? "No settled calls yet." : "Loading…"}</Empty>
+          <Empty>{board.isError ? "Couldn't load results. Retrying." : rows ? "No settled calls yet." : "Loading…"}</Empty>
         )}
       </section>
     </Page>

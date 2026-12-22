@@ -3,31 +3,32 @@ import { useConnection } from "@solana/wallet-adapter-react";
 import { PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  confirm, findWigAccount, getProgram, idl, instructions, moveFactor, multiplierOf, pda, positionFilters, PRICE_SCALE, tokenAmount, variant, wigValue,
-  type EpochAccount, type PositionAccount, type RoundAccount, type SideName, type StatusName,
+  callFilters, confirm, findWigAccount, getProgram, idl, instructions, multiplierOf, pda, PRICE_SCALE, tokenAmount, variant, wigValue,
+  type CallAccount, type CallStatusName, type EpochAccount, type SideName,
 } from "@wig/client";
 import { useEffect, useMemo, useState } from "react";
 import { useSession } from "./session";
-import { expiriesOf } from "./game";
-import type { Epoch, Position, Round, Token } from "./types";
+import type { Call, Epoch, Leader, Odds, Token, Vault } from "./types";
 
 type BNish = { toString(): string };
 const big = (v: BNish) => BigInt(v.toString());
 const n = (v: BNish) => Number(v.toString());
 
-const toRound = (key: PublicKey, a: RoundAccount): Round => ({
-  key: key.toBase58(), mint: a.mint.toBase58(), duration: n(a.duration), id: n(a.id),
-  status: variant<StatusName>(a.status), openTs: n(a.openTs), lockTs: n(a.lockTs), endTs: n(a.endTs),
-  settledTs: n(a.settledTs), startPrice: n(a.startPrice) / PRICE_SCALE, endPrice: n(a.endPrice) / PRICE_SCALE,
-  atRisk: { up: big(a.upAtRisk), down: big(a.downAtRisk) }, count: { up: a.upCount, down: a.downCount }, weight: { up: big(a.upWeight), down: big(a.downWeight) },
-  owed: big(a.owed), boostEpoch: a.boostEpoch ? n(a.boostEpoch) : null, winFeeBps: a.winFeeBps,
-  maxMoveBps: a.maxMoveBps, factor: moveFactor(big(a.startPrice), big(a.endPrice), a.maxMoveBps),
+const toCall = (key: PublicKey, a: CallAccount): Call => ({
+  key: key.toBase58(), user: a.user.toBase58(), mint: a.mint.toBase58(), side: variant<SideName>(a.side), status: variant<CallStatusName>(a.status),
+  entry: n(a.entryPrice) / PRICE_SCALE, target: n(a.targetPrice) / PRICE_SCALE, placedTs: n(a.placedTs), deadlineTs: n(a.deadlineTs),
+  settledTs: n(a.settledTs), hitTs: n(a.hitTs) || null, stake: big(a.stake), atRisk: big(a.atRisk), risk: a.risk, multiplier: a.multiplierBps / 10_000,
+  chance: a.chanceBps / 10_000, payout: big(a.payout), paid: big(a.paid), eligible: big(a.eligible), released: a.capacityReleased,
+  boostMultiplier: a.multiplierPct, boostEpoch: a.boostEpoch ? n(a.boostEpoch) : null, boostClaimed: a.boostClaimed, boostPaid: big(a.boostPaid), onChain: true,
 });
-const toPosition = (key: PublicKey, a: PositionAccount): Position => ({
-  key: key.toBase58(), round: a.round.toBase58(), user: a.user.toBase58(), side: variant<SideName>(a.side),
-  stake: big(a.stake), atRisk: big(a.atRisk), eligible: big(a.eligible), released: a.capacityReleased, multiplier: a.multiplierPct, risk: a.risk, claimed: a.claimed,
-  payout: big(a.payout), boostEpoch: a.boostEpoch ? n(a.boostEpoch) : null, boostClaimed: a.boostClaimed,
-  boostPaid: big(a.boostPaid), placedTs: n(a.placedTs),
+/** A settled call from the keeper's log, kept after its account is closed. */
+type Logged = { call: string; user: string; mint: string; side: SideName; entry: number; target: number; placedTs: number; deadlineTs: number;
+  chanceBps: number; multiplierBps: number; status: CallStatusName; hitTs: number | null; settledTs: number; paid: string; stake: string; atRisk: string; payout: string };
+const fromLog = (l: Logged): Call => ({
+  key: l.call, user: l.user, mint: l.mint, side: l.side, status: l.status, entry: l.entry, target: l.target, placedTs: l.placedTs, deadlineTs: l.deadlineTs,
+  settledTs: l.settledTs, hitTs: l.hitTs, stake: BigInt(l.stake), atRisk: BigInt(l.atRisk), risk: Number(BigInt(l.atRisk) * 100n / (BigInt(l.stake) || 1n)),
+  multiplier: l.multiplierBps / 10_000, chance: l.chanceBps / 10_000, payout: BigInt(l.payout), paid: BigInt(l.paid), eligible: 0n, released: true,
+  boostMultiplier: 100, boostEpoch: null, boostClaimed: false, boostPaid: 0n, onChain: false,
 });
 const toEpoch = (a: EpochAccount): Epoch => ({
   id: n(a.id), endTs: n(a.endTs), totalWin: big(a.totalWin), totalWeight: big(a.totalWeight), pot: big(a.pot), funded: a.funded,
@@ -42,30 +43,22 @@ export function useProgram() {
   }, [connection]);
 }
 
-export function useRounds() {
+/** A wallet's calls: those on chain, and finished ones the keeper logged after closing them. Newest first. */
+export function useCalls(user: string | null) {
   const { program } = useProgram();
   return useQuery({
-    queryKey: ["rounds"],
-    queryFn: async () => (await program.account.round.all()).map((r) => toRound(r.publicKey, r.account)),
-    refetchInterval: 10_000,
-  });
-}
-
-/** All positions, or only those of one round or one wallet. Pass null to wait. */
-export function usePositions(by: { round: string } | { user: string } | "all" | null) {
-  const { program } = useProgram();
-  return useQuery({
-    queryKey: ["positions", by],
-    enabled: by !== null,
+    queryKey: ["calls", user],
+    enabled: !!user,
     queryFn: async () => {
-      const filters =
-        by === "all" || by === null ? []
-        : "round" in by ? [positionFilters.round(new PublicKey(by.round))]
-        : [positionFilters.user(new PublicKey(by.user))];
-      // Only current-size accounts: one from an earlier version would fail the whole list.
-      return (await program.account.position.all([...filters, { dataSize: program.account.position.size }])).map((p) => toPosition(p.publicKey, p.account));
+      const [rows, logged] = await Promise.all([
+        program.account.call.all([callFilters.user(new PublicKey(user!))]),
+        keeper<Logged[]>(`calls?user=${user}`).catch(() => [] as Logged[]),
+      ]);
+      const calls = new Map(rows.map((r) => [r.publicKey.toBase58(), toCall(r.publicKey, r.account)]));
+      for (const l of logged) if (!calls.has(l.call)) calls.set(l.call, fromLog(l));
+      return [...calls.values()].sort((a, b) => b.placedTs - a.placedTs);
     },
-    refetchInterval: by === "all" ? 60_000 : 10_000,
+    refetchInterval: 10_000,
   });
 }
 
@@ -162,11 +155,13 @@ export function useBalance() {
   });
 }
 
-async function api<T>(url: string): Promise<T> {
-  const res = await fetch(url);
+async function api<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init);
   if (!res.ok) throw new Error(((await res.json().catch(() => null)) as { error?: string } | null)?.error ?? `HTTP ${res.status}`);
   return res.json();
 }
+/** The keeper's API, through this site. */
+export const keeper = <T>(path: string, init?: RequestInit) => api<T>(`/api/keeper/${path}`, init);
 
 export function useTokens(mints: string[]) {
   const list = useMemo(() => [...new Set(mints)].sort().join(","), [mints]);
@@ -183,19 +178,41 @@ export function useTokens(mints: string[]) {
   });
 }
 
-/** Tokens for the list: those with a running round of an expiry they offer, without the ones that fell below the liquidity floor. */
-export const listable = (rounds: Round[], tokens?: Map<string, Token>) =>
-  running(rounds.filter((r) => expiriesOf(tokens?.get(r.mint)).includes(r.duration))).filter((m) => tokens?.get(m)?.liquid !== false);
-export const running = (rounds: Round[]) => [...new Set(rounds.filter((r) => r.status === "open" || r.status === "locked").map((r) => r.mint))];
-
-/** Everything the token list needs, outside the Rounds page. */
-export function useTokenList() {
-  const { data, isPending, isError } = useRounds();
-  const rounds = useMemo(() => data ?? [], [data]);
-  const mints = useMemo(() => running(rounds), [rounds]);
-  const { data: tokens, isLoading } = useTokens(mints);
-  return { rounds, tokens, mints: useMemo(() => listable(rounds, tokens), [rounds, tokens]), loading: isPending || isLoading, failed: isError };
+/** The tokens the keeper prices, as listed for calling. */
+export function useListed() {
+  return useQuery({
+    queryKey: ["listed"],
+    queryFn: async () => (await keeper<{ mint: string; listed: boolean }[]>("tokens")).filter((t) => t.listed).map((t) => t.mint),
+    refetchInterval: 60_000,
+  });
 }
+
+/** Everything the token list needs. Tokens below the liquidity floor are left out. */
+export function useTokenList() {
+  const listed = useListed();
+  const mints = useMemo(() => listed.data ?? [], [listed.data]);
+  const { data: tokens, isLoading } = useTokens(mints);
+  return {
+    tokens, mints: useMemo(() => mints.filter((m) => tokens?.get(m)?.liquid !== false), [mints, tokens]),
+    loading: listed.isPending || isLoading, failed: listed.isError,
+  };
+}
+
+/** The target slider for a token. Refreshed often, as the price moves. */
+export function useOdds(mint: string | null) {
+  return useQuery({
+    queryKey: ["odds", mint],
+    enabled: !!mint,
+    queryFn: () => keeper<Odds>(`odds?mint=${mint}`),
+    refetchInterval: 15_000,
+    retry: (count, e) => count < 6 && /history|Try again/i.test((e as Error).message),
+    retryDelay: 10_000,
+  });
+}
+
+export const useVault = () => useQuery({ queryKey: ["vault"], queryFn: () => keeper<Vault>("vault"), refetchInterval: 30_000 });
+export const useLeaderboard = (days: number) =>
+  useQuery({ queryKey: ["leaderboard", days], queryFn: () => keeper<Leader[]>(`leaderboard?days=${days}`), refetchInterval: 60_000 });
 
 export function useChart(mint: string | null, duration: number) {
   return useQuery({
@@ -227,23 +244,27 @@ function explain(e: unknown, logs: string[] = []): string {
   if (/reject|denied|cancel/i.test(text)) return "You cancelled the transaction in your wallet.";
   if (/InsufficientFundsForRent|insufficient funds for rent/i.test(text)) return "That would leave too little SOL in the wallet. Leave at least 0.0009 SOL, or nothing.";
   if (/insufficient|debit an account/i.test(text)) return "Not enough SOL for this and the network fee.";
-  if (/already in use/i.test(text)) return "You already have a call in this round.";
   if (/block height exceeded|expired/i.test(text)) return "The network was too slow and the transaction expired. Try again.";
   return text.split("\n")[0] || "The transaction failed.";
 }
 
-/** Builds, simulates, sends and confirms a transaction, then refreshes on-chain data. */
+/** Simulates, sends and confirms a transaction, then refreshes on-chain data. Takes instructions, or a transaction built elsewhere. */
 export function useSend() {
   const { connection } = useConnection();
   const { publicKey, send } = useSession();
   const client = useQueryClient();
   return useMutation({
-    mutationFn: async (ixs: Promise<TransactionInstruction>[]) => {
+    mutationFn: async (what: Promise<TransactionInstruction>[] | (() => Promise<{ tx: Transaction; lastValidBlockHeight: number }>)) => {
       if (!publicKey) throw new Error("Sign in first.");
       let logs: string[] = [];
       try {
-        const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
-        const tx = new Transaction({ feePayer: publicKey, blockhash, lastValidBlockHeight }).add(...(await Promise.all(ixs)));
+        let tx: Transaction, lastValidBlockHeight: number;
+        if (typeof what === "function") ({ tx, lastValidBlockHeight } = await what());
+        else {
+          const latest = await connection.getLatestBlockhash("confirmed");
+          lastValidBlockHeight = latest.lastValidBlockHeight;
+          tx = new Transaction({ feePayer: publicKey, blockhash: latest.blockhash, lastValidBlockHeight }).add(...(await Promise.all(what)));
+        }
         // Simulating first turns program errors into a readable message before the wallet opens.
         const sim = await connection.simulateTransaction(tx);
         if (sim.value.err) {
@@ -258,6 +279,6 @@ export function useSend() {
       }
     },
     onSettled: () =>
-      Promise.all(["rounds", "positions", "boost", "holding", "balance"].map((k) => client.invalidateQueries({ queryKey: [k] }))),
+      Promise.all(["calls", "boost", "holding", "balance", "vault", "odds"].map((k) => client.invalidateQueries({ queryKey: [k] }))),
   });
 }
