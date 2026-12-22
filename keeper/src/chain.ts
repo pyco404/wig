@@ -30,10 +30,17 @@ export class Chain {
     return rows.map((r) => ({ key: r.publicKey, account: r.account }));
   }
 
+  /** Positions still reserving $WIG. The size filter skips calls from before the reservation came back. */
+  async reservingPositions() {
+    const size = this.program.account.position.size;
+    return (await this.program.account.position.all([positionFilters.reserving(), { dataSize: size }])).map((p) => p.account);
+  }
+
   /** Holding accounts by wallet. */
-  async holdings(): Promise<Map<string, bigint>> {
+  async holdings(): Promise<Map<string, { amount: bigint; used: bigint }>> {
     const rows = await this.program.account.holding.all();
-    return new Map(rows.map(({ account: a }) => [a.user.toBase58(), BigInt(a.amount.toString())]));
+    return new Map(rows.map(({ account: a }) =>
+      [a.user.toBase58(), { amount: BigInt(a.amount.toString()), used: BigInt(a.capacityUsed.toString()) }]));
   }
 
   /**

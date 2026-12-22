@@ -1,5 +1,5 @@
 import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
-import { type Category, DAY, durationLabel, EXPIRIES, pda, PRICE_SCALE, refundDelay, type SideName, WIG_PRICE_SCALE } from "@wig/client";
+import { type Category, DAY, type StatusName, variant, durationLabel, EXPIRIES, pda, PRICE_SCALE, refundDelay, type SideName, WIG_PRICE_SCALE } from "@wig/client";
 import type { Chain, RoundRow } from "./chain";
 import type { config as Config } from "./config";
 import { changes, type HoldingStore, minimums } from "./holdings";
@@ -7,7 +7,7 @@ import { nextAction, needsSamples } from "./lifecycle";
 import type { Check, Market } from "./market";
 import { isLiquid, trackedSet } from "./listing";
 import type { TokenStore } from "./tokens";
-import { deadPrice, isCollapsed, sampling, type SampleStore, toOnChain, twap } from "./twap";
+import { deadPrice, isCollapsed, isFalling, sampling, type SampleStore, toOnChain, twap } from "./twap";
 import type { VolumeStore } from "./volume";
 
 const log = (msg: string) => console.log(`${new Date().toISOString()} ${msg}`);
@@ -26,6 +26,13 @@ export class Keeper {
   private askedAt = new Map<string, number>();
   /** Tokens whose last sample was dropped. */
   private dropped = new Set<string>();
+  /** Tokens of running rounds that are down more than 50% and not yet confirmed dead. */
+  private falling = new Set<string>();
+  /**
+   * Rounds from before the caps that the program can't read any more, so can't cancel. Only ones from versions that are
+   * gone, for expiries no token offers; none has calls.
+   */
+  private unreadable = new Set<string>();
   /** Callers seen in each live round, to notice new calls. */
   private callers = new Map<string, number>();
   private listAt = 0;
@@ -82,7 +89,32 @@ export class Keeper {
           .map((r) => r.account.mint.toBase58()),
       ),
     ];
-    if (!mints.length) return;
+    if (mints.length) await this.ask(mints, now);
+    this.noteFalling(now);
+  }
+
+  /** Samples tokens that might be dying more often than the usual pass. */
+  async sampleFalling() {
+    if (!this.falling.size) return;
+    const now = await this.chain.now();
+    await this.ask([...this.falling], now);
+    this.noteFalling(now);
+  }
+
+  private noteFalling(now: number) {
+    this.falling.clear();
+    for (const r of this.live) {
+      if (!("locked" in r.account.status)) continue;
+      const mint = r.account.mint.toBase58();
+      const [lock, start] = [r.account.lockTs.toNumber(), this.startPrice(r)];
+      const [latest] = this.store.last(mint, lock, now, 1);
+      // Only while it still has a price: a token that went silent is decided by what was seen.
+      if (latest && now - latest.ts <= 3 * this.cfg.watchSeconds && isFalling(latest.price, start) && deadPrice(this.store, mint, start, lock, now, now) === null)
+        this.falling.add(mint);
+    }
+  }
+
+  private async ask(mints: string[], now: number) {
     const { agreed, rejected } = await this.market.prices(mints);
     for (const mint of mints) this.askedAt.set(mint, now);
     for (const [mint, price] of agreed) {
@@ -104,16 +136,13 @@ export class Keeper {
 
   /**
    * Running rounds are also sampled between their deadlines, only to know how a token was doing if its price goes
-   * missing. One that just collapsed is sampled on every pass until that's confirmed, as its price may not last.
+   * missing. One that is falling is also sampled by `sampleFalling`, as its price may not last.
    */
   private needsWatching(r: RoundRow, now: number): boolean {
     if (!("locked" in r.account.status)) return false;
     const mint = r.account.mint.toBase58();
     const { watchSeconds, sampleSeconds } = this.cfg;
-    if (now - (this.askedAt.get(mint) ?? 0) >= watchSeconds - sampleSeconds / 2) return true;
-    const [lock, start] = [r.account.lockTs.toNumber(), this.startPrice(r)];
-    const [latest] = this.store.last(mint, lock, now, 1);
-    return !!latest && now - latest.ts < 10 * watchSeconds && isCollapsed(latest.price, start) && deadPrice(this.store, mint, start, lock, now, now) === null;
+    return now - (this.askedAt.get(mint) ?? 0) >= watchSeconds - sampleSeconds / 2;
   }
 
   /** The end price of a round whose token collapsed and then lost its price. Null for any other missing price. */
@@ -189,14 +218,14 @@ export class Keeper {
    * has a round taking calls. If that fails, the round is still locked or cancelled on its own, and
    * createRounds opens the next one.
    */
-  private async roll(what: string, r: RoundRow, end: TransactionInstruction) {
+  private async roll(what: string, r: RoundRow, end: TransactionInstruction): Promise<boolean> {
     const { chain } = this;
     const [mint, duration, id] = [r.account.mint, r.account.duration.toNumber(), r.account.id.toNumber() + 1];
     if (this.tracked.has(mint.toBase58()) && this.expiries(mint.toBase58()).includes(duration)) {
       const open = await chain.ix.createRound(chain.signer.publicKey, mint, this.category(mint.toBase58()), duration, id);
-      if (await this.attempt(`${what}, open #${id}`, () => chain.send(end, open))) return;
+      if (await this.attempt(`${what}, open #${id}`, () => chain.send(end, open))) return true;
     }
-    await this.attempt(what, () => chain.send(end));
+    return this.attempt(what, () => chain.send(end));
   }
 
   private async advance(r: RoundRow, now: number) {
@@ -211,9 +240,17 @@ export class Keeper {
     const DEAD = ", its last price: the token collapsed and then had none";
     switch (nextAction(r.account, now, this.cfg.retentionDays * DAY)) {
       case "cancel": {
+        const key = r.key.toBase58();
+        const legacy = r.account.maxMoveBps === 0;
+        if (legacy && this.unreadable.has(key)) break;
         // If the keeper was down, a dead token's round is still settled rather than refunded.
         const dead = rolls ? null : this.collapsed(r, now);
         if (dead !== null) await settle(dead, DEAD);
+        else if (legacy && !(rolls ? await this.roll(`cancel ${this.name(r)}`, r, await chain.ix.cancelRound(me, ref))
+          : await this.attempt(`cancel ${this.name(r)}`, async () => chain.send(await chain.ix.cancelRound(me, ref))))) {
+          this.unreadable.add(key);
+          log(`Giving up on ${this.name(r)}: the program can't read rounds this old. It has ${r.account.upCount + r.account.downCount} calls.`);
+        } else if (legacy) break;
         else if (rolls) await this.roll(`cancel ${this.name(r)}`, r, await chain.ix.cancelRound(me, ref));
         else await this.attempt(`cancel ${this.name(r)}`, async () => chain.send(await chain.ix.cancelRound(me, ref)));
         break;
@@ -236,6 +273,38 @@ export class Keeper {
       case "close":
         await this.attempt(`close ${this.name(r)}`, async () =>
           chain.send(await chain.ix.closeRound(me, r.key, r.account.rentPayer)));
+    }
+  }
+
+  /**
+   * Frees $WIG reserved by calls that can no longer earn boost: those of finished rounds that didn't win, and wins
+   * whose boost can't be claimed any more. Mirrors release_capacity.
+   */
+  async releaseCapacity() {
+    const reserving = await this.chain.reservingPositions();
+    if (!reserving.length) return;
+    const keys = [...new Set(reserving.map((p) => p.round.toBase58()))];
+    const rounds = new Map((await this.chain.program.account.round.fetchMultiple(keys)).map((r, i) => [keys[i], r]));
+    const ids = [...new Set([...rounds.values()].flatMap((r) => (r?.boostEpoch ? [r.boostEpoch.toNumber()] : [])))];
+    const epochs = new Map((await this.chain.epochs(ids)).map((e, i) => [ids[i], e]));
+    const now = await this.chain.now();
+    const due = reserving.flatMap((p) => {
+      const r = rounds.get(p.round.toBase58());
+      if (!r) return [{ p, epoch: null }];
+      const status = variant<StatusName>(r.status);
+      if (status === "open" || status === "locked") return [];
+      const won = (status === "upWon" && "up" in p.side) || (status === "downWon" && "down" in p.side);
+      if (!won) return [{ p, epoch: null }];
+      const id = r.boostEpoch?.toNumber();
+      const e = id === undefined ? undefined : epochs.get(id);
+      const over = e && e.funded && (e.expired || now > e.claimDeadline.toNumber() || e.pot.isZero() || e.totalWeight.isZero());
+      return over ? [{ p, epoch: id! }] : [];
+    });
+    const me = this.chain.signer.publicKey;
+    for (let i = 0; i < due.length; i += 5) {
+      const batch = due.slice(i, i + 5);
+      await this.attempt(`release $WIG reserved by ${batch.length} calls`, async () =>
+        this.chain.send(...(await Promise.all(batch.map(({ p, epoch }) => this.chain.ix.releaseCapacity(me, p.round, p.user, epoch))))));
     }
   }
 
@@ -417,6 +486,8 @@ export class Keeper {
     const { sampleSeconds } = this.cfg;
     return Promise.all([
       this.every(sampleSeconds, "sample", () => this.sample()),
+      this.every(this.cfg.fallingSeconds, "falling", () => this.sampleFalling()),
+      this.every(Math.min(30, 3 * sampleSeconds), "release", () => this.releaseCapacity()),
       this.every(sampleSeconds, "rounds", () => this.advanceRounds()),
       this.every(60, "listing", () => this.refreshListing()),
       this.every(sampleSeconds, "create", () => this.createRounds()),

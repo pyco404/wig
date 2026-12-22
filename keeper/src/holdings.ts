@@ -30,16 +30,17 @@ export type HoldingChange = { user: string; amount: bigint; close: boolean };
 /** What to write on-chain. `posted` maps wallets with a holding account to what it says now. */
 export function changes(
   { complete, min }: { complete: boolean; min: Balances },
-  posted: Map<string, bigint>,
+  posted: Map<string, { amount: bigint; used: bigint }>,
   /** Raw $WIG a wallet needs before it gets a holding account. */
   threshold: bigint,
 ): HoldingChange[] {
   const out: HoldingChange[] = [];
   for (const [user, was] of posted) {
     const seen = min.get(user) ?? 0n;
-    const amount = !complete && seen > was ? was : seen;
-    if (amount === 0n) out.push({ user, amount, close: true });
-    else if (amount !== was) out.push({ user, amount, close: false });
+    const amount = !complete && seen > was.amount ? was.amount : seen;
+    // A holding still reserved by calls stays, at zero, until they release it.
+    if (amount === 0n && was.used === 0n) out.push({ user, amount, close: true });
+    else if (amount !== was.amount) out.push({ user, amount, close: false });
   }
   if (complete) {
     for (const [user, amount] of min) {

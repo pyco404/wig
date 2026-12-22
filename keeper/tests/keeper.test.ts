@@ -395,19 +395,23 @@ describe("dead tokens", () => {
         return { ...none, rejected: [{ mint: m, price: { usd: q[0], source: "Jupiter" }, reference: q[1] }] };
       },
     };
-    const cfg = { twapWindow: 300, sampleSeconds: 10, watchSeconds: 30, concurrency: 1, retentionDays: 30, callTrackingSeconds: 1, maxTracked: 1, minLiquidityUsd: 1, expiries: EXPIRIES };
+    const cfg = { twapWindow: 300, sampleSeconds: 10, watchSeconds: 10, fallingSeconds: 5, concurrency: 1, retentionDays: 30, callTrackingSeconds: 1, maxTracked: 1, minLiquidityUsd: 1, expiries: EXPIRIES };
     const keeper = new Keeper(chain as never, new SampleStore(":memory:"), new HoldingStore(":memory:"), market as never,
       new TokenStore(":memory:"), new VolumeStore(":memory:"), cfg as never);
-    for (; now <= until && !ended.length; now += 10) {
+    // The usual passes every 10 seconds, and the one for falling tokens every 5.
+    for (; now <= until && !ended.length; now += 5) {
       if (down(now)) continue;
-      await keeper.advanceRounds();
-      await keeper.sample().catch(() => {});
+      if (now % 10 === 0) {
+        await keeper.advanceRounds();
+        await keeper.sample().catch(() => {});
+      }
+      await keeper.sampleFalling().catch(() => {});
     }
     return { end: ended[0], requests };
   }
 
-  it("a token that rugs to ~0 mid-round and then has no price pays Down in full", async () => {
-    const { end } = await run((ts) => (ts < 2000 ? 1 : ts < 2050 ? 0.0001 : "none"));
+  it("a token that rugs to ~0 mid-round and has no price 10 seconds later pays Down in full", async () => {
+    const { end } = await run((ts) => (ts < 2000 ? 1 : ts < 2010 ? 0.0001 : "none"));
     expect(end).toMatchObject({ how: "settled", price: toOnChain(0.0001) });
     // After the round, and one more window for the price to come back. Long before anyone could refund it.
     expect(end.at).toBe(END + 300);
@@ -432,7 +436,7 @@ describe("dead tokens", () => {
     expect((await run((ts) => (ts < 2000 ? 1 : ts < 2100 ? 0.11 : "none"))).end.how).toBe("refunded");
   });
   it("refunds when the fall was a glitch, or the price came back", async () => {
-    expect((await run((ts) => (ts < 2000 ? 1 : ts < 2010 ? 0.01 : "none"))).end.how).toBe("refunded");
+    expect((await run((ts) => (ts < 2000 ? 1 : ts === 2000 ? 0.01 : "none"))).end.how).toBe("refunded");
     expect((await run((ts) => (ts < 2000 ? 1 : ts < 2100 ? 0.01 : ts < 2200 ? 0.5 : "none"))).end.how).toBe("refunded");
     expect((await run((ts) => (ts < 2000 ? 1 : ts < 2100 ? 0.01 : ts < END + 60 ? "outage" : 0.5))).end.how).toBe("refunded");
   });
@@ -440,10 +444,11 @@ describe("dead tokens", () => {
     expect((await run((ts) => (ts < 2000 ? 1 : 0.02))).end).toMatchObject({ how: "settled", price: toOnChain(0.02), at: END });
     expect((await run(() => 1.5)).end).toMatchObject({ how: "settled", price: toOnChain(1.5), at: END });
   });
-  it("asks for prices every 30 seconds between deadlines, also once the token is dead", async () => {
-    const { requests } = await run((ts) => (ts < 2000 ? 1 : ts < 2100 ? 0.0001 : "none"), { until: 4000 });
-    expect(requests.filter((ts) => ts >= 1100 && ts < 1900).length).toBeLessThanOrEqual(28);
-    expect(requests.filter((ts) => ts >= 2200 && ts < 3800).length).toBeLessThanOrEqual(55);
+  it("asks for prices every 10 seconds between deadlines, every 5 while a token is down over 50%, and no more once it's dead", async () => {
+    const { requests } = await run((ts) => (ts < 2000 ? 1 : ts < 2100 ? 0.4 : ts < 2200 ? 0.0001 : "none"), { until: 4000 });
+    expect(requests.filter((ts) => ts >= 1100 && ts < 1900).length).toBe(80);
+    expect(requests.filter((ts) => ts >= 2000 && ts < 2100 && ts % 10 === 5).length).toBe(10);
+    expect(requests.filter((ts) => ts >= 2300 && ts < 3800).length).toBe(150);
   });
 });
 
@@ -505,16 +510,16 @@ describe("24h $WIG minimum", () => {
 
   it("posts new wallets over the threshold, changes and closures", () => {
     const min = new Map([["new", 50n], ["dust", 9n], ["up", 30n], ["same", 5n], ["busy", 0n]]);
-    const posted = new Map([["up", 20n], ["same", 5n], ["gone", 7n], ["busy", 7n]]);
+    const posted = new Map([["up", { amount: 20n, used: 0n }], ["same", { amount: 5n, used: 0n }], ["gone", { amount: 7n, used: 0n }], ["busy", { amount: 7n, used: 3n }]]);
     expect(changes({ complete: true, min }, posted, 10n)).toEqual([
       { user: "up", amount: 30n, close: false }, { user: "gone", amount: 0n, close: true },
-      { user: "busy", amount: 0n, close: true }, { user: "new", amount: 50n, close: false },
+      { user: "busy", amount: 0n, close: false }, { user: "new", amount: 50n, close: false },
     ]);
   });
 
   it("with incomplete history, only ever lowers holdings", () => {
     const min = new Map([["new", 50n], ["up", 30n], ["down", 5n]]);
-    const posted = new Map([["up", 20n], ["down", 20n]]);
+    const posted = new Map([["up", { amount: 20n, used: 0n }], ["down", { amount: 20n, used: 0n }]]);
     expect(changes({ complete: false, min }, posted, 0n)).toEqual([{ user: "down", amount: 5n, close: false }]);
   });
 

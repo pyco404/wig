@@ -58,6 +58,9 @@ await boss.send(...[keeperKey, up1, up2, down, solo].map((k) =>
 const wigMint = await createMint(connection, admin, admin.publicKey, null, 6);
 const ata = (await getOrCreateAssociatedTokenAccount(connection, admin, wigMint, up1.publicKey)).address;
 await mintTo(connection, admin, wigMint, ata, admin, 400_000n * 1_000_000n); // worth 0.4 SOL below
+// The loser holds some too, so the keeper has to release what its call reserves.
+const downAta = (await getOrCreateAssociatedTokenAccount(connection, admin, wigMint, down.publicKey)).address;
+await mintTo(connection, admin, wigMint, downAta, admin, 100_000n * 1_000_000n);
 await boss.send(await boss.ix.initConfig(admin.publicKey, keeperKey.publicKey, wigMint));
 await boss.send(await boss.ix.initBoost(admin.publicKey, wigMint, TOKEN_PROGRAM_ID));
 
@@ -115,7 +118,7 @@ const keeper = new Keeper(
   },
   tokens,
   volume,
-  { ...config, expiries, listingSeconds: 60, twapWindow: 6, sampleSeconds: 1, watchSeconds: 1, holdWindow: 12, snapshotSeconds: 2, wigPriceMint: null, wigPriceSol: 0.000001 },
+  { ...config, expiries, listingSeconds: 60, twapWindow: 6, sampleSeconds: 1, watchSeconds: 1, fallingSeconds: 0.5, holdWindow: 12, snapshotSeconds: 2, wigPriceMint: null, wigPriceSol: 0.000001 },
 );
 await keeper.postWigPrice();
 serveApi(tokens, volume, keeper, 8788, "127.0.0.1");
@@ -144,7 +147,7 @@ const call = async (k: Keypair, r: PublicKey, side: SideName, stake: bigint, ris
 await Promise.all([
   call(up1, round, "up", 1n * SOL, 100, true),
   call(up2, round, "up", 2n * SOL, 50),
-  call(down, round, "down", 4n * SOL, 25),
+  call(down, round, "down", 4n * SOL, 25, true),
   call(solo, oneSided, "up", 3n * SOL, 100),
   // 6 SOL at 0.000001 SOL each
   distributor.runOnce().then((raw) => assert.equal(raw, 6_000_000n * 1_000_000n)),
@@ -158,6 +161,12 @@ const final = (r: PublicKey) => async () => {
 };
 const [settled, cancelled] = await Promise.all([until("settlement", 60, final(round)), until("cancel", 60, final(oneSided))]);
 assert.equal(variant(settled.status), "upWon");
+// The loser's call reserved its 0.1 SOL of $WIG; the keeper frees it without the loser claiming.
+const used = async () => BigInt((await program.account.holding.fetch(pda.holding(down.publicKey))).capacityUsed.toString());
+await until("the keeper to release the loser's $WIG", 30, async () => (await used()) === 0n);
+const lost = await program.account.position.fetch(pda.position(round, down.publicKey));
+assert(lost.eligible.toString() === "100000000" && lost.capacityReleased, `reserved ${lost.eligible}, released ${lost.capacityReleased}`);
+console.log("loser's $WIG released by the keeper");
 // Rolling: the next round opened in the same transaction, so at the very moment this one locked.
 const next = await program.account.round.fetchNullable(pda.round(new PublicKey(token), 15, 1));
 if (next) assert(next.openTs.toNumber() - settled.lockTs.toNumber() <= 4, "next round opened late");
@@ -174,7 +183,7 @@ console.log("volume per expiry correct");
 
 const claim = async (k: Keypair, r: PublicKey) => {
   const c = as(k);
-  await c.send(await c.ix.claim(k.publicKey, r));
+  await c.send(await c.ix.claim(k.publicKey, r, !!(await connection.getAccountInfo(pda.holding(k.publicKey)))));
   return BigInt((await program.account.position.fetch(pda.position(r, k.publicKey))).payout.toString());
 };
 
@@ -186,7 +195,7 @@ const rugged = (async () => {
     const r = market?.openRound && await program.account.round.fetch(market.openRound);
     return r && r.lockTs.toNumber() - Date.now() / 1000 > 6 && market!.openRound;
   });
-  await Promise.all([call(solo, key, "up", SOL, 100), call(down, key, "down", SOL, 100)]);
+  await Promise.all([call(up2, key, "up", SOL, 100), call(solo, key, "down", SOL, 100)]);
   const { lockTs } = await until("the lock", 40, async () => {
     const r = await program.account.round.fetch(key);
     return variant(r.status) === "locked" && r;
@@ -200,7 +209,7 @@ const rugged = (async () => {
   rug = "no";
   assert.equal(variant(r.status), "downWon");
   assert(r.endPrice.muln(50).lt(r.startPrice), "settled at the last price");
-  assert.deepEqual(await Promise.all([claim(solo, key), claim(down, key)]), [0n, SOL + 99n * SOL / 100n]);
+  assert.deepEqual(await Promise.all([claim(up2, key), claim(solo, key)]), [0n, SOL + 99n * SOL / 100n]);
   console.log("rug paid Down in full");
   return r;
 })();

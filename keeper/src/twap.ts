@@ -36,8 +36,10 @@ export function twap(samples: Sample[], end: number, window: number, sampleSecon
 /** A token this far below its start price has collapsed: down more than 90%. */
 const COLLAPSED = 0.1;
 /** How many prices in a row have to say so. One could be a glitch. */
-const CONFIRMATIONS = 3;
+const CONFIRMATIONS = 2;
 export const isCollapsed = (price: number, start: number) => price < start * COLLAPSED;
+/** Below half its start price, a token is watched more closely, in case it's about to die. */
+export const isFalling = (price: number, start: number) => price < start / 2;
 
 /**
  * The end price of a round whose token died: the average of its last valid prices, if they were all down more than 90%.

@@ -47,7 +47,9 @@ export const config = {
   twapWindow: num("TWAP_WINDOW_SECONDS", 300),
   sampleSeconds: num("SAMPLE_SECONDS", 10),
   /** How often the token of a running round is checked between deadlines, to notice one that dies. */
-  watchSeconds: num("WATCH_SECONDS", 30),
+  watchSeconds: num("WATCH_SECONDS", 10),
+  /** How often a token down more than 50% in a running round is checked, so a rug that vanishes fast is still seen. */
+  fallingSeconds: num("FALLING_SECONDS", 5),
   maxDeviation: num("MAX_SOURCE_DEVIATION", 0.1),
   retentionDays: num("ROUND_RETENTION_DAYS", 30),
   /** Boost counts the lowest $WIG balance over this window, sampled about once per interval. */
