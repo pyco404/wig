@@ -1,15 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { PRICE_SCALE } from "@wig/client";
 
-/**
- * How the price at a round's start and end is averaged. Short rounds use a shorter window: 2 minutes for 15m, 5 from 1h
- * up. Long ones are sampled less often: every 10 seconds for 15m, 20 for 1h, 30 from 4h up. `twapWindow` and
- * `sampleSeconds` are the longest window and the shortest interval.
- */
-export function sampling(duration: number, { twapWindow, sampleSeconds }: { twapWindow: number; sampleSeconds: number }) {
-  const window = Math.min(twapWindow, Math.max(120, (duration * 2) / 15));
-  return { window, every: Math.max(sampleSeconds, Math.min(duration / 180, window / 10)) };
-}
 
 export type Sample = { ts: number; price: number };
 
@@ -33,31 +24,19 @@ export function twap(samples: Sample[], end: number, window: number, sampleSecon
   return longestGap > window / 2 ? null : sum / window;
 }
 
-/** A token this far below its start price has collapsed: down more than 90%. */
+/** A token this far below its entry price has collapsed: down more than 90%. */
 const COLLAPSED = 0.1;
-/** How many prices in a row have to say so. One could be a glitch. */
-const CONFIRMATIONS = 2;
 export const isCollapsed = (price: number, start: number) => price < start * COLLAPSED;
-/** Below half its start price, a token is watched more closely, in case it's about to die. */
+/** Below half its entry price, a called token is sampled more often, in case it's about to die. */
 export const isFalling = (price: number, start: number) => price < start / 2;
 
-/**
- * The end price of a round whose token died: the average of its last valid prices, if they were all down more than 90%.
- * Null if the price wasn't collapsing when it went missing, or has come back since `end`.
- */
-export function deadPrice(store: SampleStore, mint: string, start: number, lock: number, end: number, now: number): number | null {
-  const last = store.last(mint, lock, end, CONFIRMATIONS);
-  const since = store.evidence(mint, end + 1, now);
-  if (last.length < CONFIRMATIONS || ![...last, ...since].every((s) => isCollapsed(s.price, start))) return null;
-  return last.reduce((sum, s) => sum + s.price, 0) / last.length;
-}
 
 /** USD to the program's fixed-point price. */
 export function toOnChain(usd: number): bigint {
   return BigInt(Math.round(usd * PRICE_SCALE));
 }
 
-/** Samples survive a restart, so a deploy in the middle of a window doesn't void a round. */
+/** Samples survive a restart, so a deploy in the middle of a window doesn't leave a gap in a call's prices. */
 export class SampleStore {
   private db: DatabaseSync;
   constructor(path: string) {
@@ -91,6 +70,14 @@ export class SampleStore {
     return this.db
       .prepare("SELECT ts, price FROM samples WHERE mint = ? AND ts BETWEEN ? AND ? ORDER BY ts")
       .all(mint, from, to) as Sample[];
+  }
+  /** The time of the oldest agreed price for the token. */
+  first(mint: string): number | null {
+    return (this.db.prepare("SELECT MIN(ts) AS ts FROM samples WHERE mint = ?").get(mint) as { ts: number | null }).ts;
+  }
+  /** Tokens with agreed prices since `since`. */
+  mints(since: number): string[] {
+    return (this.db.prepare("SELECT DISTINCT mint FROM samples WHERE ts >= ?").all(since) as { mint: string }[]).map((r) => r.mint);
   }
   prune(before: number) {
     this.db.prepare("DELETE FROM samples WHERE ts < ?").run(before);

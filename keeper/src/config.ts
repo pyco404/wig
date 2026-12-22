@@ -1,6 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
 import { Keypair } from "@solana/web3.js";
-import { EXPIRIES } from "@wig/client";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
 
@@ -19,14 +18,14 @@ export const config = {
   rpcUrl: str("RPC_URL", "https://api.devnet.solana.com"),
   /** The public devnet RPC allows 40 calls of one kind per 10 seconds. */
   rpcPerSecond: num("RPC_REQUESTS_PER_SECOND", 4),
-  /** Read-only: bonding curves and launchpads are looked up on mainnet, whichever cluster the rounds run on. */
+  /** Read-only: bonding curves and launchpads are looked up on mainnet, whichever cluster calls run on. */
   mainnetRpcUrl: str("MAINNET_RPC_URL", "https://api.mainnet-beta.solana.com"),
   mainnetPerSecond: num("MAINNET_REQUESTS_PER_SECOND", 4),
   apiPort: num("API_PORT", 8787),
   apiHost: str("API_HOST", "127.0.0.1"),
   wigPriceMint: process.env.WIG_PRICE_MINT || null,
   wigPriceSol: num("WIG_PRICE_SOL", 0),
-  /** Tokens that always have rounds: the busiest of each kind over 24 hours, plus majors. */
+  /** Tokens whose prices are always recorded, for odds: the busiest of each kind over 24 hours, plus majors. */
   newTokens: num("NEW_TOKENS", 100),
   establishedTokens: num("ESTABLISHED_TOKENS", 50),
   listingSeconds: num("LISTING_SECONDS", 3600),
@@ -38,20 +37,32 @@ export const config = {
   minAgeMinutes: num("MIN_AGE_MINUTES", 30),
   maxAgeDays: num("MAX_AGE_DAYS", 30),
   minLiquidityUsd: num("MIN_LIQUIDITY_USD", 8000),
-  /** How often tracked tokens' liquidity is measured again. One that falls below the floor gets no new rounds. */
+  /** How often tracked tokens' liquidity is measured again. */
   liquiditySeconds: num("LIQUIDITY_SECONDS", 300),
   establishedLiquidityUsd: num("ESTABLISHED_MIN_LIQUIDITY_USD", 500_000),
   establishedVolumeUsd: num("ESTABLISHED_MIN_VOLUME_USD", 250_000),
-  expiries: EXPIRIES,
-  /** The longest TWAP window and the shortest sampling interval. `sampling` scales both with the round. */
-  twapWindow: num("TWAP_WINDOW_SECONDS", 300),
+  /** Calls need tokens worth this much (price × supply) with this much liquidity. Majors are exempt. */
+  minMarketCapUsd: num("MIN_MARKET_CAP_USD", 100_000),
+  callMinLiquidityUsd: num("CALL_MIN_LIQUIDITY_USD", 20_000),
+  /** Open calls' tokens are sampled this often; a hit is judged by the TWAP of those samples over `twapWindow`. */
   sampleSeconds: num("SAMPLE_SECONDS", 10),
-  /** How often the token of a running round is checked between deadlines, to notice one that dies. */
-  watchSeconds: num("WATCH_SECONDS", 10),
-  /** How often a token down more than 50% in a running round is checked, so a rug that vanishes fast is still seen. */
+  twapWindow: num("TWAP_WINDOW_SECONDS", 300),
+  /** A call without prices for this long, and no hit or collapse, is refunded. */
+  maxGapSeconds: num("MAX_GAP_SECONDS", 600),
+  /** A token down more than 90% whose prices stopped this long ago is dead. */
+  deadAfterSeconds: num("DEAD_AFTER_SECONDS", 60),
+  /** ... and this often while down more than 50%, so a rug that vanishes fast is still seen. */
   fallingSeconds: num("FALLING_SECONDS", 5),
+  /** Tracked tokens are sampled this often, for the price history odds are measured from. */
+  historySeconds: num("HISTORY_SECONDS", 60),
   maxDeviation: num("MAX_SOURCE_DEVIATION", 0.1),
-  retentionDays: num("ROUND_RETENTION_DAYS", 30),
+  /** How long a signed quote lasts. The program allows at most 60 seconds. */
+  quoteSeconds: num("QUOTE_SECONDS", 45),
+  /** How often each open call's caller is checked for trading its token, which voids the call. */
+  voidCheckSeconds: num("VOID_CHECK_SECONDS", 300),
+  /** Finished calls are closed, returning rent to the caller, this long after settling. */
+  closeAfterSeconds: num("CLOSE_AFTER_DAYS", 7) * 86400,
+  oddsRefreshSeconds: num("ODDS_REFRESH_DAYS", 7) * 86400,
   /** Boost counts the lowest $WIG balance over this window, sampled about once per interval. */
   holdWindow: num("HOLD_WINDOW_SECONDS", 86400),
   snapshotSeconds: num("SNAPSHOT_SECONDS", 3600),

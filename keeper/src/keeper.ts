@@ -1,62 +1,91 @@
-import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
-import { type Category, DAY, type StatusName, variant, durationLabel, EXPIRIES, pda, PRICE_SCALE, refundDelay, type SideName, WIG_PRICE_SCALE } from "@wig/client";
-import type { Chain, RoundRow } from "./chain";
+import { ComputeBudgetProgram, PublicKey } from "@solana/web3.js";
+import { DAY, HOUR, type Outcome, PRICE_SCALE, pda, quoteInstruction, WIG_PRICE_SCALE } from "@wig/client";
+import type { CallRow, Chain } from "./chain";
 import type { config as Config } from "./config";
+import type { PriceHistory } from "./history";
 import { changes, type HoldingStore, minimums } from "./holdings";
-import { nextAction, needsSamples } from "./lifecycle";
-import type { Check, Market } from "./market";
 import { isLiquid, trackedSet } from "./listing";
+import type { Check, Market } from "./market";
+import { supply as mainnetSupply } from "./mainnet";
+import { outcomesFrom, tierOf, type Tier } from "./odds";
+import type { OddsStore } from "./odds-store";
+import { type CallRequest, measure, type Market as Priced, oddsFor, type Odds, payoutRoom, priceCall, type Refusal, type Room, signQuote } from "./quotes";
+import { type FundingFlags, type Holders, screen, type TradeHistory } from "./screen";
+import { judge, type Rules, type Verdict } from "./settle";
 import type { TokenStore } from "./tokens";
-import { deadPrice, isCollapsed, isFalling, sampling, type SampleStore, toOnChain, twap } from "./twap";
-import type { VolumeStore } from "./volume";
+import { isFalling, type SampleStore } from "./twap";
 
 const log = (msg: string) => console.log(`${new Date().toISOString()} ${msg}`);
 const message = (e: unknown) => (e instanceof Error ? e.message.split("\n")[0] : String(e));
+const usd = (v: { toString(): string }) => Number(v.toString()) / PRICE_SCALE;
+const short = (k: { toBase58(): string } | string) => (typeof k === "string" ? k : k.toBase58()).slice(0, 6);
 
-export type OpenRequest = { mint: PublicKey; duration: number; user: PublicKey; side: SideName; stake: bigint; risk: number; holds: boolean };
+/** Same answer for `ttl` ms, and concurrent requests share one lookup. A failure isn't remembered. */
+export function remember<T>(load: (key: string) => Promise<T>, ttl: number) {
+  const seen = new Map<string, { at: number; value: Promise<T> }>();
+  return (k: string): Promise<T> => {
+    const hit = seen.get(k);
+    if (hit && Date.now() - hit.at < ttl) return hit.value;
+    if (seen.size > 2000) seen.clear();
+    const value = load(k);
+    seen.set(k, { at: Date.now(), value });
+    value.catch(() => seen.delete(k));
+    return value;
+  };
+}
+
+export type Services = {
+  chain: Chain; samples: SampleStore; holdings: HoldingStore; market: Market; tokens: TokenStore; history: PriceHistory;
+  odds: OddsStore; holders: Holders; trades: TradeHistory; funding: FundingFlags;
+  /** Unix seconds. Tests replace it. */
+  clock?: () => number;
+  /** All of a token there is, in whole tokens. Mainnet's by default. */
+  supply?: (mint: string) => Promise<number>;
+};
 
 /** Each public method is one job. A failure is logged and retried on the next pass. */
 export class Keeper {
-  /** Mints that get rolling rounds. */
+  /** Tokens sampled every minute, for their price history. */
   private tracked = new Set<string>();
-  private categories = new Map<string, Category>();
-  /** When each token was last sampled. */
-  private sampledAt = new Map<string, number>();
-  /** When each token was last asked for, whether or not a price came back. */
-  private askedAt = new Map<string, number>();
-  /** Tokens whose last sample was dropped. */
-  private dropped = new Set<string>();
-  /** Tokens of running rounds that are down more than 50% and not yet confirmed dead. */
+  private open: CallRow[] = [];
+  /** Tokens of open calls down more than half towards collapse, sampled more often. */
   private falling = new Set<string>();
-  /**
-   * Rounds from before the caps that the program can't read any more, so can't cancel. Only ones from versions that are
-   * gone, for expiries no token offers; none has calls.
-   */
-  private unreadable = new Set<string>();
-  /** Callers seen in each live round, to notice new calls. */
-  private callers = new Map<string, number>();
+  private sampledAt = new Map<string, number>();
+  private voidCheckedAt = new Map<string, number>();
+  private unsure = new Set<string>();
   private listAt = 0;
   private measureAt = 0;
-  private live: RoundRow[] = [];
-  private warned = new Set<string>();
-  /** When to take the next $WIG snapshot. */
   private snapshotAt: number | null = null;
+  private solUsd = 0;
+  private warmQueue: string[] = [];
+  private s: Services;
+  private clock: () => number;
 
-  constructor(
-    private chain: Chain,
-    private store: SampleStore,
-    private holdings: HoldingStore,
-    private market: Market,
-    private tokens: TokenStore,
-    private volume: VolumeStore,
-    private cfg: typeof Config,
-  ) {
-    this.categorize(tokens.all());
+  private checked: (mint: string) => Promise<Check>;
+  private supplyOf: (mint: string) => Promise<number>;
+  private screened: (key: string) => Promise<string | null>;
+  private oddsOf: (mint: string) => Promise<Odds | Refusal>;
+
+  constructor(services: Services, private cfg: typeof Config) {
+    this.s = services;
+    this.clock = services.clock ?? (() => Math.floor(Date.now() / 1000));
+    this.checked = remember((m) => this.s.market.check(m), 10 * 60_000);
+    this.supplyOf = remember(services.supply ?? mainnetSupply, 60 * 60_000);
+    this.screened = remember(async (k) => {
+      const [user, mint] = k.split(":");
+      return screen(user, mint, this.isMajor(mint), this.s.holders, this.s.trades, this.clock());
+    }, 60_000);
+    this.oddsOf = remember(async (mint) => {
+      const now = this.clock();
+      const [m, room] = await Promise.all([this.pricing(mint, now), this.room(new PublicKey(mint))]);
+      if ("error" in m) return m;
+      const table = this.s.odds.table();
+      if (!table) return { error: "Odds aren't ready yet." };
+      return oddsFor(table, m, payoutRoom(room), now);
+    }, 10_000);
   }
 
-  private categorize(known: ReturnType<TokenStore["all"]>) {
-    this.categories = new Map([...known].map(([m, t]) => [m, t.category]));
-  }
+  private isMajor = (mint: string) => this.s.market.majors.includes(mint);
 
   private async attempt(what: string, run: () => Promise<unknown>) {
     try {
@@ -69,116 +98,7 @@ export class Keeper {
     }
   }
 
-  private name = (r: RoundRow) =>
-    `${r.account.mint.toBase58().slice(0, 6)} ${durationLabel(r.account.duration.toNumber())} #${r.account.id}`;
-
-  private category = (mint: string): Category => this.categories.get(mint) ?? "new";
-  private expiries = (mint: string) => this.cfg.expiries[this.category(mint)];
-
-  async sample() {
-    const now = await this.chain.now();
-    const mints = [
-      ...new Set(
-        this.live
-          .filter((r) => {
-            const { window, every } = sampling(r.account.duration.toNumber(), this.cfg);
-            // Passes aren't exactly on time, so one that comes a little early still counts.
-            const due = now - (this.sampledAt.get(r.account.mint.toBase58()) ?? 0) >= every - this.cfg.sampleSeconds / 2;
-            return (due && needsSamples(r.account, now, window, this.cfg.sampleSeconds)) || this.needsWatching(r, now);
-          })
-          .map((r) => r.account.mint.toBase58()),
-      ),
-    ];
-    if (mints.length) await this.ask(mints, now);
-    this.noteFalling(now);
-  }
-
-  /** Samples tokens that might be dying more often than the usual pass. */
-  async sampleFalling() {
-    if (!this.falling.size) return;
-    const now = await this.chain.now();
-    await this.ask([...this.falling], now);
-    this.noteFalling(now);
-  }
-
-  private noteFalling(now: number) {
-    this.falling.clear();
-    for (const r of this.live) {
-      if (!("locked" in r.account.status)) continue;
-      const mint = r.account.mint.toBase58();
-      const [lock, start] = [r.account.lockTs.toNumber(), this.startPrice(r)];
-      const [latest] = this.store.last(mint, lock, now, 1);
-      // Only while it still has a price: a token that went silent is decided by what was seen.
-      if (latest && now - latest.ts <= 3 * this.cfg.watchSeconds && isFalling(latest.price, start) && deadPrice(this.store, mint, start, lock, now, now) === null)
-        this.falling.add(mint);
-    }
-  }
-
-  private async ask(mints: string[], now: number) {
-    const { agreed, rejected } = await this.market.prices(mints);
-    for (const mint of mints) this.askedAt.set(mint, now);
-    for (const [mint, price] of agreed) {
-      this.store.add(mint, now, price);
-      this.dropped.delete(mint);
-      // A dropped sample is tried again on the next pass.
-      this.sampledAt.set(mint, now);
-    }
-    for (const r of rejected) {
-      if (r.price && r.price.usd > 0 && r.reference && r.reference > 0) this.store.dispute(r.mint, now, Math.max(r.price.usd, r.reference));
-      // A dead token stays without a price for the rest of its rounds.
-      if (this.dropped.has(r.mint)) continue;
-      this.dropped.add(r.mint);
-      log(`Sample dropped for ${r.mint.slice(0, 6)}: ${`${r.price?.source ?? "Price"} ${r.price?.usd ?? "none"} vs reference ${r.reference ?? "none"}`}`);
-    }
-  }
-
-  private startPrice = (r: RoundRow) => Number(r.account.startPrice.toString()) / PRICE_SCALE;
-
-  /**
-   * Running rounds are also sampled between their deadlines, only to know how a token was doing if its price goes
-   * missing. One that is falling is also sampled by `sampleFalling`, as its price may not last.
-   */
-  private needsWatching(r: RoundRow, now: number): boolean {
-    if (!("locked" in r.account.status)) return false;
-    const mint = r.account.mint.toBase58();
-    const { watchSeconds, sampleSeconds } = this.cfg;
-    return now - (this.askedAt.get(mint) ?? 0) >= watchSeconds - sampleSeconds / 2;
-  }
-
-  /** The end price of a round whose token collapsed and then lost its price. Null for any other missing price. */
-  private collapsed(r: RoundRow, now: number): bigint | null {
-    const { mint, lockTs, endTs, maxMoveBps } = r.account;
-    const price = maxMoveBps > 0 ? deadPrice(this.store, mint.toBase58(), this.startPrice(r), lockTs.toNumber(), endTs.toNumber(), now) : null;
-    // The program takes no price of zero.
-    return price === null ? null : toOnChain(price) || 1n;
-  }
-
-  private price(r: RoundRow, at: number, missing = `It can be refunded ${refundDelay(r.account.duration.toNumber()) / 3600}h after the deadline.`): bigint | null {
-    const { window, every } = sampling(r.account.duration.toNumber(), this.cfg);
-    const samples = this.store.range(r.account.mint.toBase58(), at - window, at);
-    const value = twap(samples, at, window, every);
-    if (value === null || toOnChain(value) === 0n) {
-      const id = `${r.key}:${at}`;
-      if (!this.warned.has(id)) {
-        log(`No reliable TWAP for ${this.name(r)} (${samples.length} samples). ${missing}`);
-        this.warned.add(id);
-      }
-      return null;
-    }
-    return toOnChain(value);
-  }
-
-  async advanceRounds() {
-    const [open, locked, now] = await Promise.all([
-      this.chain.rounds("open"), this.chain.rounds("locked"), this.chain.now(),
-    ]);
-    this.live = [...open, ...locked];
-    this.track(now);
-    this.noteCalls(now);
-    await this.each(this.live, (r) => this.advance(r, now));
-  }
-
-  /** Runs a job for each item, several at a time, so one slow transaction doesn't hold up every other round. */
+  /** Runs a job for each item, several at a time, so one slow transaction doesn't hold up the rest. */
   private async each<T>(items: T[], job: (item: T) => Promise<unknown>) {
     const queue = items.values();
     await Promise.all(Array.from({ length: Math.max(1, this.cfg.concurrency) }, async () => {
@@ -186,149 +106,381 @@ export class Keeper {
     }));
   }
 
-  /** Records when each token was last called, from the change in its rounds' caller counts. */
-  private noteCalls(now: number) {
-    const before = this.callers;
-    this.callers = new Map(this.live.map((r) => [r.key.toBase58(), r.account.upCount + r.account.downCount]));
-    for (const r of this.live) {
-      const [key, count] = [r.key.toBase58(), r.account.upCount + r.account.downCount];
-      if (!count || count === before.get(key)) continue;
-      this.record(r);
-      // After a restart the time of the last call isn't known, only that it came after the round opened.
-      this.tokens.called(r.account.mint.toBase58(), before.has(key) || now < r.account.openTs.toNumber() + 60 ? now : r.account.openTs.toNumber());
+  // ---- Prices ----
+
+  /** Asks for prices and keeps the ones two sources agree on. Disputed ones are kept as evidence of a collapse. */
+  private async ask(mints: string[], now: number) {
+    if (!mints.length) return;
+    const feed = await this.s.market.prices(mints);
+    this.solUsd = feed.solUsd;
+    for (const [mint, price] of feed.agreed) {
+      this.s.samples.add(mint, now, price);
+      this.sampledAt.set(mint, now);
+    }
+    for (const r of feed.rejected) {
+      if (r.price && r.price.usd > 0 && r.reference && r.reference > 0) this.s.samples.dispute(r.mint, now, Math.max(r.price.usd, r.reference));
     }
   }
 
-  private record(r: RoundRow) {
-    this.volume.record(r, this.category(r.account.mint.toBase58()));
+  /** Open calls' tokens: every `sampleSeconds`, as a hit is judged by a 5-minute TWAP of these. */
+  async sampleOpen() {
+    const now = this.clock();
+    const due = [...new Set(this.open.map((c) => c.account.mint.toBase58()))]
+      .filter((m) => now - (this.sampledAt.get(m) ?? 0) >= this.cfg.sampleSeconds / 2);
+    await this.ask(due, now);
+    this.noteFalling(now);
   }
 
-  private track(now: number) {
-    const { callTrackingSeconds, maxTracked, minLiquidityUsd } = this.cfg;
-    const known = this.tokens.all();
-    this.categorize(known);
-    const next = trackedSet(this.market.majors, this.tokens.calls(), this.tokens.auto(), (m) => isLiquid(known.get(m), minLiquidityUsd), now, callTrackingSeconds, maxTracked);
-    if (next.length === this.tracked.size && next.every((m) => this.tracked.has(m))) return;
-    this.tracked = new Set(next);
-    this.tokens.setListed(next);
+  /** Tokens that might be dying, more often, so a rug that vanishes fast is still seen. */
+  async sampleFalling() {
+    if (!this.falling.size) return;
+    const now = this.clock();
+    await this.ask([...this.falling], now);
+    this.noteFalling(now);
+  }
+
+  private noteFalling(now: number) {
+    this.falling.clear();
+    for (const c of this.open) {
+      const mint = c.account.mint.toBase58();
+      const [latest] = this.s.samples.last(mint, c.account.placedTs.toNumber(), now, 1);
+      if (latest && now - latest.ts <= 30 && isFalling(latest.price, usd(c.account.entryPrice))) this.falling.add(mint);
+    }
+  }
+
+  /** Tracked tokens, about once a minute, for the price history odds are measured from. */
+  async sampleTracked() {
+    const now = this.clock();
+    const due = [...this.tracked].filter((m) => now - (this.sampledAt.get(m) ?? 0) >= this.cfg.historySeconds - 5);
+    for (let i = 0; i < due.length; i += 49) await this.ask(due.slice(i, i + 49), now);
+  }
+
+  /** Backfills tracked tokens' history one at a time, so a caller's own request never waits behind a long queue. */
+  async warmHistory() {
+    const now = this.clock();
+    if (!this.warmQueue.length) this.warmQueue = [...this.tracked];
+    const mint = this.warmQueue.shift();
+    if (mint) await this.s.history.ensure(mint, now, this.isMajor(mint) ? 75 : 25);
+  }
+
+  /** The 1-minute TWAP: the prices of the last minute, with a fresh one if the newest is older than 15 seconds. */
+  private async entry(mint: string, now: number): Promise<number | null> {
+    if (now - (this.sampledAt.get(mint) ?? 0) > 15) await this.ask([mint], now);
+    const recent = this.s.samples.range(mint, now - 60, now);
+    if (!recent.length || now - recent.at(-1)!.ts > 20) return null;
+    return recent.reduce((sum, s) => sum + s.price, 0) / recent.length;
+  }
+
+  // ---- Quotes ----
+
+  /** Everything a call on `mint` is priced from, or why it can't be called. */
+  private async pricing(mint: string, now: number): Promise<Priced | Refusal> {
+    const major = this.isMajor(mint);
+    let liquidityUsd: number | null = null;
+    if (!major) {
+      const verdict = await this.checked(mint);
+      if (!verdict.ok) return { error: verdict.reason };
+      if (!isLiquid(verdict.token, this.cfg.callMinLiquidityUsd))
+        return { error: `It has $${Math.round(verdict.token.liquidityUsd ?? 0).toLocaleString("en-US")} of liquidity. Calls need at least $${this.cfg.callMinLiquidityUsd.toLocaleString("en-US")}.` };
+      liquidityUsd = verdict.token.liquidityUsd;
+    }
+    this.s.tokens.called(mint, now);
+    if (!this.tracked.has(mint)) this.tracked.add(mint);
+    const entry = await this.entry(mint, now);
+    if (entry === null) return { error: "Its price sources disagree right now. Try again in a minute." };
+    let tier: Tier = "majors";
+    if (!major) {
+      const fdv = entry * (await this.supplyOf(mint));
+      if (fdv < this.cfg.minMarketCapUsd) return { error: `It's worth $${Math.round(fdv).toLocaleString("en-US")}. Calls need tokens worth at least $${this.cfg.minMarketCapUsd.toLocaleString("en-US")}.` };
+      tier = tierOf(fdv);
+    }
+    const coverage = this.s.history.coverage(mint, now, major ? 865 : 288);
+    if (coverage < 0.9) {
+      // Fetched in the background: the caller tries again in a minute.
+      this.s.history.ensure(mint, now, major ? 75 : 25).catch((e) => log(`FAILED backfill ${short(mint)}: ${message(e)}`));
+      // The odds were measured on tokens with a day of prices behind each call, so younger ones wait.
+      const oldest = this.s.history.oldest(mint);
+      if (this.s.history.backfilled(mint) && oldest !== null && now - oldest < 22 * HOUR)
+        return { error: `It has ${Math.max(1, Math.floor((now - oldest) / HOUR))}h of price history. Calls open once it has a day of it.` };
+      return { error: "Loading this token's price history. Try again in a minute." };
+    }
+    const moves = measure(this.s.history, mint, major, entry, now);
+    if ("error" in moves) return moves;
+    return { mint, tier, major, entry, ...moves, quoteReserveSol: liquidityUsd === null || !this.solUsd ? null : liquidityUsd / 2 / this.solUsd };
+  }
+
+  private async room(mint: PublicKey): Promise<Room> {
+    const [{ house, capital }, [exposure]] = await Promise.all([this.s.chain.vault(), this.s.chain.exposures([mint])]);
+    const today = Math.floor(this.clock() / DAY);
+    const p = house.params;
+    return {
+      capital, open: BigInt(house.openLiability.toString()),
+      tokenOpen: BigInt(exposure?.openLiability.toString() ?? 0),
+      paidToday: exposure && exposure.day.toNumber() === today ? BigInt(exposure.paidToday.toString()) : 0n,
+      params: {
+        maxPayoutBps: p.maxPayoutBps, maxTokenOpenBps: p.maxTokenOpenBps, maxTotalOpenBps: p.maxTotalOpenBps,
+        maxTokenDailyBps: p.maxTokenDailyBps, maxMultiplierBps: p.maxMultiplierBps, paused: p.paused,
+      },
+    };
+  }
+
+  /** The slider for a token: targets, chances, multipliers and the largest payout at each. */
+  odds(mint: string) {
+    return this.oddsOf(mint);
+  }
+
+  /** The odds a call would get, unsigned and for nobody in particular: what practice calls are priced at. */
+  async price(r: Omit<CallRequest, "user" | "stake" | "risk">): Promise<{ entry: number; chance: number; multiplier: number } | Refusal> {
+    const now = this.clock();
+    const table = this.s.odds.table();
+    if (!table) return { error: "Odds aren't ready yet." };
+    const m = await this.pricing(r.mint.toBase58(), now);
+    if ("error" in m) return m;
+    const unlimited: Room = {
+      capital: 10n ** 18n, open: 0n, tokenOpen: 0n, paidToday: 0n,
+      params: { maxPayoutBps: 10_000, maxTokenOpenBps: 10_000, maxTotalOpenBps: 10_000, maxTokenDailyBps: 10_000, maxMultiplierBps: 1_000_000, paused: false },
+    };
+    const priced = priceCall(table, { ...m, quoteReserveSol: null }, { ...r, user: PublicKey.default, stake: 1n, risk: 100 }, unlimited, now, 0);
+    return "error" in priced ? priced : { entry: m.entry, chance: priced.chance, multiplier: priced.multiplier };
+  }
+
+  /** A transaction placing one call, for the caller to sign: the keeper's signed quote, then the call. */
+  async quote(r: CallRequest): Promise<{ transaction: string; lastValidBlockHeight: number; quote: Record<string, unknown> } | Refusal> {
+    const mint = r.mint.toBase58(), user = r.user.toBase58();
+    const now = await this.s.chain.now();
+    const table = this.s.odds.table();
+    if (!table) return { error: "Odds aren't ready yet." };
+    const [m, room] = await Promise.all([this.pricing(mint, now), this.room(r.mint)]);
+    if ("error" in m) return m;
+    const priced = priceCall(table, m, r, room, now, this.cfg.quoteSeconds);
+    if ("error" in priced) return priced;
+    const blocked = await this.screened(`${user}:${mint}`);
+    if (blocked) return { error: blocked };
+    this.s.funding.note(user).catch((e) => log(`FAILED funding lookup ${short(user)}: ${message(e)}`));
+
+    const q = priced.quote;
+    const { message: msg, signature } = signQuote(this.s.chain.signer, q);
+    const [holding] = await this.s.chain.program.account.holding.fetchMultiple([pda.holding(r.user)]);
+    const wigMint = holding && !holding.amount.isZero() ? (await this.s.chain.config()).wigMint : null;
+    const tx = await this.s.chain.unsigned(r.user,
+      ComputeBudgetProgram.setComputeUnitLimit({ units: 120_000 }),
+      quoteInstruction(this.s.chain.signer.publicKey, msg, signature),
+      await this.s.chain.ix.placeCall(q, wigMint));
+    this.s.odds.logQuote({
+      nonce: q.nonce.toString(), ts: now, user, mint, side: r.side, entry: m.entry, target: r.target, hours: r.hours, tier: m.tier,
+      z: priced.z, sigma: m.sigma, chance: priced.chance, multiplier: priced.multiplier, thin: priced.thin, stake: r.stake.toString(),
+      risk: r.risk, maxPayout: q.maxPayout.toString(),
+    });
+    return {
+      ...tx,
+      quote: {
+        entry: m.entry, target: r.target, chance: priced.chance, multiplier: priced.multiplier, expiresTs: q.expiresTs,
+        nonce: q.nonce.toString(), call: pda.call(r.user, q.nonce).toBase58(), boost: wigMint !== null,
+      },
+    };
+  }
+
+  // ---- Calls ----
+
+  /** Judges every open call from the prices seen, settles the ones that are decided, and voids calls whose caller traded. */
+  async settleCalls() {
+    const [open, now] = await Promise.all([this.s.chain.calls("open"), this.s.chain.now()]);
+    this.open = open;
+    for (const c of open) this.s.tokens.called(c.account.mint.toBase58(), now);
+    if (!open.length) return;
+    const [vault, house] = await Promise.all([this.s.chain.boostVault(), this.s.chain.house()]);
+    const epoch = vault.currentEpoch.toNumber();
+    const rules = {
+      twapWindow: this.cfg.twapWindow, sampleSeconds: this.cfg.sampleSeconds, minHitDelay: house.params.minHitDelay.toNumber(),
+      maxGap: this.cfg.maxGapSeconds, deadAfter: this.cfg.deadAfterSeconds,
+    };
+    await this.each(open, async (c) => {
+      const v = this.verdict(c, now, rules);
+      if (v.kind !== "wait") return this.settle(c, v, epoch, now);
+      if (await this.traded(c, now)) await this.settle(c, { kind: "refund", why: "void" }, epoch, now, true);
+    });
+  }
+
+  private verdict(c: CallRow, now: number, rules: Rules): Verdict {
+    const a = c.account;
+    const mint = a.mint.toBase58();
+    const placed = a.placedTs.toNumber(), deadline = a.deadlineTs.toNumber();
+    const samples = this.s.samples.range(mint, placed - rules.twapWindow, Math.min(now, deadline));
+    const evidence = this.s.samples.evidence(mint, placed, now);
+    return judge({ side: "up" in a.side ? "up" : "down", entry: usd(a.entryPrice), target: usd(a.targetPrice), placedTs: placed, deadlineTs: deadline }, samples, evidence, now, rules);
+  }
+
+  /** Whether the caller traded the call's token since placing it. Checked every few minutes per call. */
+  private async traded(c: CallRow, now: number): Promise<boolean> {
+    const key = c.key.toBase58();
+    if (now - (this.voidCheckedAt.get(key) ?? 0) < this.cfg.voidCheckSeconds) return false;
+    this.voidCheckedAt.set(key, now);
+    const traded = await this.s.trades.traded(c.account.user.toBase58(), c.account.mint.toBase58(), c.account.placedTs.toNumber()).catch((e) => {
+      log(`FAILED trade check for ${short(c.key)}: ${message(e)}`);
+      return false as const;
+    });
+    if (traded === "unknown" && !this.unsure.has(key)) {
+      this.unsure.add(key);
+      log(`FLAG ${key}: its caller ${c.account.user} made too many transactions to check for trades in ${c.account.mint}`);
+    }
+    return traded === true;
+  }
+
+  private async settle(c: CallRow, v: Exclude<Verdict, { kind: "wait" }>, epoch: number, now: number, isVoid = false) {
+    const a = c.account;
+    const outcome: Outcome = isVoid ? { void: {} } : v.kind === "hit" ? { hit: { hitTs: v.at } } : v.kind === "miss" ? { miss: {} } : { refund: {} };
+    const stake = BigInt(a.stake.toString()), atRisk = BigInt(a.atRisk.toString()), payout = BigInt(a.payout.toString());
+    const paid = v.kind === "hit" ? stake - atRisk + payout : v.kind === "miss" ? stake - atRisk : stake;
+    const status = isVoid ? "void" : v.kind === "refund" ? "refunded" : v.kind;
+    const why = isVoid ? "the caller traded the token" : "why" in v ? v.why : "";
+    const ref = { key: c.key, user: a.user, mint: a.mint };
+    const done = await this.attempt(`${status} ${short(c.key)} on ${short(a.mint)} (${why}), paying ${Number(paid) / 1e9} SOL`, async () =>
+      this.s.chain.send(await this.s.chain.ix.settleCall(this.s.chain.signer.publicKey, ref, epoch, outcome, !a.capacityReleased)));
+    if (!done) return;
+    this.s.odds.logResult({
+      call: c.key.toBase58(), nonce: a.nonce.toString(), user: a.user.toBase58(), mint: a.mint.toBase58(), side: "up" in a.side ? "up" : "down",
+      entry: usd(a.entryPrice), target: usd(a.targetPrice), placedTs: a.placedTs.toNumber(), deadlineTs: a.deadlineTs.toNumber(),
+      chanceBps: a.chanceBps, multiplierBps: a.multiplierBps, status, why, hitTs: v.kind === "hit" ? v.at : null, settledTs: now,
+      paid: paid.toString(), stake: stake.toString(), atRisk: atRisk.toString(), payout: payout.toString(),
+    });
   }
 
   /**
-   * Ends a round's calling phase and opens the next round in the same transaction, so a listed token always
-   * has a round taking calls. If that fails, the round is still locked or cancelled on its own, and
-   * createRounds opens the next one.
+   * Frees $WIG still reserved by hits whose boost can no longer be claimed, then closes finished calls after a week,
+   * returning their rent to the callers. Their results stay in the keeper's log.
    */
-  private async roll(what: string, r: RoundRow, end: TransactionInstruction): Promise<boolean> {
-    const { chain } = this;
-    const [mint, duration, id] = [r.account.mint, r.account.duration.toNumber(), r.account.id.toNumber() + 1];
-    if (this.tracked.has(mint.toBase58()) && this.expiries(mint.toBase58()).includes(duration)) {
-      const open = await chain.ix.createRound(chain.signer.publicKey, mint, this.category(mint.toBase58()), duration, id);
-      if (await this.attempt(`${what}, open #${id}`, () => chain.send(end, open))) return true;
-    }
-    return this.attempt(what, () => chain.send(end));
-  }
-
-  private async advance(r: RoundRow, now: number) {
-    const { chain } = this;
+  async closeCalls() {
+    const { chain } = this.s;
     const me = chain.signer.publicKey;
-    const ref = { key: r.key, mint: r.account.mint, duration: r.account.duration.toNumber() };
-    const rolls = "open" in r.account.status;
-    const settle = async (price: bigint, why = "") => this.attempt(`settle ${this.name(r)} at ${price} (start ${r.account.startPrice})${why}`, async () => {
-      const epoch = (await chain.boostVault()).currentEpoch.toNumber();
-      await chain.send(await chain.ix.settleRound(me, r.key, epoch, price));
-    });
-    const DEAD = ", its last price: the token collapsed and then had none";
-    switch (nextAction(r.account, now, this.cfg.retentionDays * DAY)) {
-      case "cancel": {
-        const key = r.key.toBase58();
-        const legacy = r.account.maxMoveBps === 0;
-        if (legacy && this.unreadable.has(key)) break;
-        // If the keeper was down, a dead token's round is still settled rather than refunded.
-        const dead = rolls ? null : this.collapsed(r, now);
-        if (dead !== null) await settle(dead, DEAD);
-        else if (legacy && !(rolls ? await this.roll(`cancel ${this.name(r)}`, r, await chain.ix.cancelRound(me, ref))
-          : await this.attempt(`cancel ${this.name(r)}`, async () => chain.send(await chain.ix.cancelRound(me, ref))))) {
-          this.unreadable.add(key);
-          log(`Giving up on ${this.name(r)}: the program can't read rounds this old. It has ${r.account.upCount + r.account.downCount} calls.`);
-        } else if (legacy) break;
-        else if (rolls) await this.roll(`cancel ${this.name(r)}`, r, await chain.ix.cancelRound(me, ref));
-        else await this.attempt(`cancel ${this.name(r)}`, async () => chain.send(await chain.ix.cancelRound(me, ref)));
-        break;
-      }
-      case "lock": {
-        const price = this.price(r, r.account.lockTs.toNumber());
-        if (price !== null)
-          await this.roll(`lock ${this.name(r)} at ${price}`, r, await chain.ix.lockRound(me, ref, price));
-        break;
-      }
-      case "settle": {
-        const end = r.account.endTs.toNumber();
-        const dead = this.collapsed(r, now);
-        const price = this.price(r, end, dead === null ? undefined : "The token had collapsed, so it settles at its last price unless that recovers.");
-        if (price !== null) await settle(price);
-        // Leaves time for the price to come back, in case it was only the source that failed.
-        else if (dead !== null && now >= end + sampling(r.account.duration.toNumber(), this.cfg).window) await settle(dead, DEAD);
-        break;
-      }
-      case "close":
-        await this.attempt(`close ${this.name(r)}`, async () =>
-          chain.send(await chain.ix.closeRound(me, r.key, r.account.rentPayer)));
-    }
-  }
-
-  /**
-   * Frees $WIG reserved by calls that can no longer earn boost: those of finished rounds that didn't win, and wins
-   * whose boost can't be claimed any more. Mirrors release_capacity.
-   */
-  async releaseCapacity() {
-    const reserving = await this.chain.reservingPositions();
-    if (!reserving.length) return;
-    const keys = [...new Set(reserving.map((p) => p.round.toBase58()))];
-    const rounds = new Map((await this.chain.program.account.round.fetchMultiple(keys)).map((r, i) => [keys[i], r]));
-    const ids = [...new Set([...rounds.values()].flatMap((r) => (r?.boostEpoch ? [r.boostEpoch.toNumber()] : [])))];
-    const epochs = new Map((await this.chain.epochs(ids)).map((e, i) => [ids[i], e]));
-    const now = await this.chain.now();
-    const due = reserving.flatMap((p) => {
-      const r = rounds.get(p.round.toBase58());
-      if (!r) return [{ p, epoch: null }];
-      const status = variant<StatusName>(r.status);
-      if (status === "open" || status === "locked") return [];
-      const won = (status === "upWon" && "up" in p.side) || (status === "downWon" && "down" in p.side);
-      if (!won) return [{ p, epoch: null }];
-      const id = r.boostEpoch?.toNumber();
+    const now = await chain.now();
+    const reserving = await chain.reservingCalls();
+    const ids = [...new Set(reserving.flatMap((c) => (c.account.boostEpoch ? [c.account.boostEpoch.toNumber()] : [])))];
+    const epochs = new Map((await chain.epochs(ids)).map((e, i) => [ids[i], e]));
+    const due = reserving.filter((c) => {
+      const id = c.account.boostEpoch?.toNumber();
       const e = id === undefined ? undefined : epochs.get(id);
-      const over = e && e.funded && (e.expired || now > e.claimDeadline.toNumber() || e.pot.isZero() || e.totalWeight.isZero());
-      return over ? [{ p, epoch: id! }] : [];
+      return id === undefined || (e && e.funded && (e.expired || now > e.claimDeadline.toNumber() || e.pot.isZero() || e.totalWeight.isZero()));
     });
-    const me = this.chain.signer.publicKey;
     for (let i = 0; i < due.length; i += 5) {
       const batch = due.slice(i, i + 5);
       await this.attempt(`release $WIG reserved by ${batch.length} calls`, async () =>
-        this.chain.send(...(await Promise.all(batch.map(({ p, epoch }) => this.chain.ix.releaseCapacity(me, p.round, p.user, epoch))))));
+        chain.send(...(await Promise.all(batch.map((c) => chain.ix.releaseCapacity(me, c.key, c.account.user, c.account.boostEpoch?.toNumber() ?? null))))));
     }
+    const finished = (await Promise.all((["hit", "miss", "refunded", "void"] as const).map((s) => chain.calls(s)))).flat()
+      .filter((c) => c.account.capacityReleased && now - c.account.settledTs.toNumber() >= this.cfg.closeAfterSeconds);
+    for (let i = 0; i < finished.length; i += 8) {
+      const batch = finished.slice(i, i + 8);
+      await this.attempt(`close ${batch.length} finished calls`, async () =>
+        chain.send(...(await Promise.all(batch.map((c) => chain.ix.closeCall(me, c.key, c.account.user))))));
+    }
+    // Long enough for the weekly odds refresh: 7 days of calls, their 24h deadlines and 72h of trend before them.
+    this.s.samples.prune(now - 12 * DAY);
+    this.s.history.prune(now - 40 * DAY);
   }
+
+  // ---- The vault and the odds ----
+
+  /** Sends the vault's surplus share to the boost pot, once a week. */
+  async sweepSurplus() {
+    const { house } = await this.s.chain.vault();
+    const now = await this.s.chain.now();
+    if (now < house.lastSweepTs.toNumber() + house.params.sweepInterval.toNumber()) return;
+    await this.attempt("sweep the vault's surplus to the boost pot", async () =>
+      this.s.chain.send(await this.s.chain.ix.sweepSurplus(this.s.chain.signer.publicKey)).catch((e) => {
+        // Below the reserve target there's nothing to send; try again next week rather than every hour.
+        if (/NothingToSweep/.test(String(e))) return log("No surplus above the reserve target this week.");
+        throw e;
+      }));
+  }
+
+  /** Rebuilds the odds table once a week, from 30 days of outcomes: the keeper's own prices, and the seed until those cover it. */
+  async refreshOdds() {
+    const now = this.clock();
+    const table = this.s.odds.table();
+    if (table && now - table.built < this.cfg.oddsRefreshSeconds) return;
+    let added = 0;
+    for (const mint of this.s.samples.mints(now - 11 * DAY)) {
+      const major = this.isMajor(mint);
+      const count = 11 * 288;
+      const { end, prices } = this.s.history.bars(mint, now, count);
+      const supply = major ? 0 : await this.supplyOf(mint).catch(() => 0);
+      if (!major && !supply) continue;
+      const out = outcomesFrom(mint, prices, end, (p) => (major ? "majors" : p * supply >= this.cfg.minMarketCapUsd ? tierOf(p * supply) : null));
+      this.s.odds.addOutcomes(out, "keeper");
+      added += out.length;
+    }
+    const next = this.s.odds.rebuild(now - 30 * DAY, now);
+    const c = this.s.odds.calibration();
+    log(`Odds rebuilt: ${added} new outcomes, ${Object.keys(next.points).length} buckets. Settled calls so far: ${c.calls}, shown ${(c.shown * 100).toFixed(1)}%, hit ${c.calls ? ((c.hits / c.calls) * 100).toFixed(1) : "-"}%`);
+  }
+
+  // ---- Tokens ----
+
+  /** Refreshes the automatically tracked tokens once an hour. A failed refresh is retried on the next pass. */
+  async refreshListing() {
+    const now = this.clock();
+    const { market, tokens } = this.s;
+    await market.learn([...new Set(this.open.map((c) => c.account.mint.toBase58()))]);
+    const known = tokens.all();
+    const liquid = (m: string) => isLiquid(known.get(m), this.cfg.minLiquidityUsd);
+    this.tracked = new Set(trackedSet(market.majors, tokens.calls(), tokens.auto(), liquid, now, this.cfg.callTrackingSeconds, this.cfg.maxTracked));
+    for (const c of this.open) this.tracked.add(c.account.mint.toBase58());
+    tokens.setListed([...this.tracked]);
+    if (Date.now() >= this.measureAt) {
+      const recent = [...tokens.calls()].filter(([, at]) => now - at < this.cfg.callTrackingSeconds).map(([m]) => m);
+      await market.measure([...new Set([...tokens.auto(), ...recent])]);
+      this.measureAt = Date.now() + this.cfg.liquiditySeconds * 1000;
+    }
+    if (Date.now() < this.listAt) return;
+    const candidates = await market.candidates();
+    // Only track what passes the price check.
+    const pick = async (mints: string[], most: number) => {
+      const out: string[] = [];
+      for (let i = 0; i < mints.length && out.length < most; i += 49) {
+        const { agreed } = await market.prices(mints.slice(i, i + 49));
+        out.push(...mints.slice(i, i + 49).filter((m) => agreed.has(m)));
+      }
+      return out.slice(0, most);
+    };
+    const [fresh, established] = [await pick(candidates.new, this.cfg.newTokens), await pick(candidates.established, this.cfg.establishedTokens)];
+    tokens.setAuto([...fresh, ...established]);
+    this.listAt = Date.now() + this.cfg.listingSeconds * 1000;
+    log(`Auto-tracking ${fresh.length} new, ${established.length} established and ${market.majors.length} major tokens`);
+  }
+
+  /** Whether a token can be called, and if not, why. */
+  async check(mint: string): Promise<Check> {
+    if (this.isMajor(mint)) return this.s.market.check(mint);
+    const verdict = await this.checked(mint);
+    if (verdict.ok && !isLiquid(verdict.token, this.cfg.callMinLiquidityUsd))
+      return { ok: false, reason: `It has $${Math.round(verdict.token.liquidityUsd ?? 0).toLocaleString("en-US")} of liquidity. Calls need at least $${this.cfg.callMinLiquidityUsd.toLocaleString("en-US")}.` };
+    return verdict;
+  }
+
+  // ---- $WIG ----
 
   /**
    * Snapshots everyone's $WIG about once an hour and posts each wallet's 24h minimum. The moment is random
    * within half an hour of due, so nobody can hold $WIG just for the snapshots.
    */
   async trackHoldings() {
+    const { chain, holdings } = this.s;
     const { snapshotSeconds, holdWindow, minHolding } = this.cfg;
-    const now = await this.chain.now();
-    const { wigMint, wigPrice, wigDecimals } = await this.chain.config();
+    const now = await chain.now();
+    const { wigMint, wigPrice, wigDecimals } = await chain.config();
     const mint = wigMint.toBase58();
-    const last = this.holdings.latest(mint);
+    const last = holdings.latest(mint);
     if (last !== null) {
       this.snapshotAt ??= last + Math.round(snapshotSeconds * (0.5 + Math.random()));
       if (now < this.snapshotAt) return;
     }
-    const posted = await this.chain.holdings();
-    const earlier = this.holdings.all(mint);
+    const posted = await chain.holdings();
+    const earlier = holdings.all(mint);
     const known = new Set([...posted.keys(), ...(earlier.at(-1)?.balances.keys() ?? [])]);
-    const { balances, full } = await this.chain.wigBalances(wigMint, [...known]);
+    const { balances, full } = await chain.wigBalances(wigMint, [...known]);
     const snapshot = { ts: now, balances };
-    this.holdings.add(mint, snapshot);
-    this.holdings.prune(now - 3 * holdWindow);
+    holdings.add(mint, snapshot);
+    holdings.prune(now - 3 * holdWindow);
     this.snapshotAt = null;
     log(`$WIG snapshot: ${balances.size} wallets${full ? "" : ". This RPC can't list every holder, so wallets that never called may be missing"}`);
 
@@ -336,10 +488,10 @@ export class Keeper {
     if (price === 0n) return;
     const threshold = (minHolding * 10n ** BigInt(wigDecimals) * BigInt(WIG_PRICE_SCALE)) / price;
     const due = changes(minimums([...earlier, snapshot], now, holdWindow, snapshotSeconds), posted, threshold);
-    const me = this.chain.signer.publicKey;
+    const me = chain.signer.publicKey;
     const post = (batch: typeof due) => async () =>
-      this.chain.send(...(await Promise.all(batch.map(({ user, amount, close }) =>
-        close ? this.chain.ix.closeHolding(me, new PublicKey(user)) : this.chain.ix.setHolding(me, new PublicKey(user), amount)))));
+      chain.send(...(await Promise.all(batch.map(({ user, amount, close }) =>
+        close ? chain.ix.closeHolding(me, new PublicKey(user)) : chain.ix.setHolding(me, new PublicKey(user), amount)))));
     for (let i = 0; i < due.length; i += 8) {
       const batch = due.slice(i, i + 8);
       if (await this.attempt(`post 24h $WIG minimum of ${batch.length} wallets`, post(batch))) continue;
@@ -348,101 +500,14 @@ export class Keeper {
     }
   }
 
-  /** Reclaims rent from empty and long-finished rounds. */
-  async cleanUp() {
-    const now = await this.chain.now();
-    for (const status of ["cancelled", "upWon", "downWon", "flat"] as const) {
-      for (const r of await this.chain.rounds(status)) {
-        // Catches rounds that ran while the keeper was down.
-        if (r.account.upCount + r.account.downCount) this.record(r);
-        await this.advance(r, now);
-      }
-    }
-    // Long enough to show how a token did over the longest round.
-    this.store.prune(now - 9 * DAY);
-  }
-
-  /** Refreshes the automatically tracked tokens once an hour. A failed refresh is retried on the next pass. */
-  async refreshListing() {
-    await this.market.learn([...new Set(this.live.map((r) => r.account.mint.toBase58()))]);
-    if (Date.now() >= this.measureAt) {
-      const { callTrackingSeconds, liquiditySeconds, minLiquidityUsd } = this.cfg;
-      // Tokens under the floor are measured too, so one that recovers comes back.
-      const recent = [...this.tokens.calls()].filter(([, at]) => Date.now() / 1000 - at < callTrackingSeconds).map(([m]) => m);
-      const mints = [...new Set([...this.tokens.auto(), ...recent])];
-      await this.market.measure(mints);
-      this.measureAt = Date.now() + liquiditySeconds * 1000;
-      const known = this.tokens.all();
-      const thin = mints.filter((m) => this.tracked.has(m) && !isLiquid(known.get(m), minLiquidityUsd));
-      if (thin.length) log(`Below $${minLiquidityUsd} liquidity, no new rounds: ${thin.map((m) => m.slice(0, 6)).join(", ")}`);
-    }
-    if (Date.now() < this.listAt) return;
-    const candidates = await this.market.candidates();
-    // Only track what passes the price check, or its rounds could never settle.
-    const pick = async (mints: string[], most: number) => {
-      const out: string[] = [];
-      for (let i = 0; i < mints.length && out.length < most; i += 49) {
-        const { agreed } = await this.market.prices(mints.slice(i, i + 49));
-        out.push(...mints.slice(i, i + 49).filter((m) => agreed.has(m)));
-      }
-      return out.slice(0, most);
-    };
-    const [fresh, established] = [await pick(candidates.new, this.cfg.newTokens), await pick(candidates.established, this.cfg.establishedTokens)];
-    this.tokens.setAuto([...fresh, ...established]);
-    this.listAt = Date.now() + this.cfg.listingSeconds * 1000;
-    log(`Auto-tracking ${fresh.length} new, ${established.length} established and ${this.market.majors.length} major tokens`);
-  }
-
-  /** The checks a token has to pass before a caller may open a round for it. */
-  async check(mint: string): Promise<Check> {
-    if (this.tracked.has(mint)) return this.market.check(mint);
-    if (this.tracked.size >= this.cfg.maxTracked) return { ok: false, reason: "Rounds are full right now. Try again later, or pick a listed token." };
-    return this.market.check(mint);
-  }
-
-  /**
-   * A transaction that opens a round and places its first call. The caller pays the round's rent. Signed here only
-   * after the token passes the checks; the caller adds their signature and sends it.
-   */
-  async openRound(o: OpenRequest): Promise<{ transaction: string; lastValidBlockHeight: number } | { error: string }> {
-    const verdict = await this.check(o.mint.toBase58());
-    if (!verdict.ok) return { error: verdict.reason };
-    const allowed = EXPIRIES[verdict.token.category];
-    if (!allowed.includes(o.duration)) return { error: `Pick one of this token's expiries: ${allowed.map(durationLabel).join(", ")}.` };
-    const { chain } = this;
-    const [market] = await chain.markets([pda.market(o.mint, o.duration)]);
-    if (market?.openRound) return { error: "Someone just opened this round. Refresh to join it." };
-    const id = market?.nextRoundId.toNumber() ?? 0;
-    const me = chain.signer.publicKey;
-    return chain.coSign(o.user,
-      await chain.ix.createRound(me, o.mint, verdict.token.category, o.duration, id, o.user),
-      await chain.ix.placeCall(o.user, pda.round(o.mint, o.duration, id), o.side, o.stake, o.risk, o.holds ? (await chain.config()).wigMint : null));
-  }
-
-  async createRounds() {
-    const wanted = [...this.tracked].flatMap((m) => this.expiries(m).map((d) => ({ mint: new PublicKey(m), duration: d })));
-    for (let i = 0; i < wanted.length; i += 100) {
-      const batch = wanted.slice(i, i + 100);
-      const markets = await this.chain.markets(batch.map((w) => pda.market(w.mint, w.duration)));
-      await this.each([...batch.entries()], async ([j, w]) => {
-        const market = markets[j];
-        if (market?.openRound) return;
-        const id = market?.nextRoundId.toNumber() ?? 0;
-        await this.attempt(`open ${w.mint.toBase58().slice(0, 6)} ${durationLabel(w.duration)} #${id}`, async () =>
-          this.chain.send(await this.chain.ix.createRound(this.chain.signer.publicKey, w.mint, this.category(w.mint.toBase58()), w.duration, id)));
-      });
-    }
-  }
-
   async runEpochs() {
-    const { chain } = this;
+    const { chain } = this.s;
     const me = chain.signer.publicKey;
     const now = await chain.now();
     let current = (await chain.boostVault()).currentEpoch.toNumber();
     const [epoch] = await chain.epochs([current]);
     if (epoch && now >= epoch.endTs.toNumber()) {
-      if (await this.attempt(`close epoch ${current}`, async () => chain.send(await chain.ix.closeEpoch(me, current))))
-        current += 1;
+      if (await this.attempt(`close epoch ${current}`, async () => chain.send(await chain.ix.closeEpoch(me, current)))) current += 1;
     }
     // Look back far enough to cover the 7 day claim window.
     const ids = Array.from({ length: 12 }, (_, i) => current - 1 - i).filter((id) => id >= 0).reverse();
@@ -459,18 +524,18 @@ export class Keeper {
   async postWigPrice() {
     let sol = this.cfg.wigPriceSol;
     if (this.cfg.wigPriceMint) {
-      const { agreed, solUsd } = await this.market.prices([this.cfg.wigPriceMint]);
-      const usd = agreed.get(this.cfg.wigPriceMint);
-      if (!usd) return log("$WIG price skipped: sources missing or disagree");
-      sol = usd / solUsd;
+      const { agreed, solUsd } = await this.s.market.prices([this.cfg.wigPriceMint]);
+      const price = agreed.get(this.cfg.wigPriceMint);
+      if (!price) return log("$WIG price skipped: sources missing or disagree");
+      sol = price / solUsd;
     }
     const price = BigInt(Math.round(sol * 1e9 * WIG_PRICE_SCALE));
     if (price === 0n) return;
-    const old = BigInt((await this.chain.config()).wigPrice.toString());
+    const old = BigInt((await this.s.chain.config()).wigPrice.toString());
     const moved = old === 0n ? 1 : Math.abs(Number(price - old)) / Number(old);
     if (moved < 0.01) return;
     await this.attempt(`post $WIG price ${sol} SOL`, async () =>
-      this.chain.send(await this.chain.ix.setWigPrice(this.chain.signer.publicKey, price)));
+      this.s.chain.send(await this.s.chain.ix.setWigPrice(this.s.chain.signer.publicKey, price)));
   }
 
   /** Runs `job` forever, waiting `seconds` between passes. */
@@ -483,18 +548,20 @@ export class Keeper {
   }
 
   run() {
-    const { sampleSeconds } = this.cfg;
+    const { sampleSeconds, fallingSeconds, historySeconds, snapshotSeconds } = this.cfg;
     return Promise.all([
-      this.every(sampleSeconds, "sample", () => this.sample()),
-      this.every(this.cfg.fallingSeconds, "falling", () => this.sampleFalling()),
-      this.every(Math.min(30, 3 * sampleSeconds), "release", () => this.releaseCapacity()),
-      this.every(sampleSeconds, "rounds", () => this.advanceRounds()),
+      this.every(sampleSeconds, "calls", () => this.settleCalls()),
+      this.every(sampleSeconds, "sample", () => this.sampleOpen()),
+      this.every(fallingSeconds, "falling", () => this.sampleFalling()),
+      this.every(historySeconds, "history", () => this.sampleTracked()),
+      this.every(15, "backfill", () => this.warmHistory()),
       this.every(60, "listing", () => this.refreshListing()),
-      this.every(sampleSeconds, "create", () => this.createRounds()),
-      this.every(Math.min(60, this.cfg.snapshotSeconds / 4), "holdings", () => this.trackHoldings()),
+      this.every(300, "close", () => this.closeCalls()),
+      this.every(3600, "sweep", () => this.sweepSurplus()),
+      this.every(3600, "odds", () => this.refreshOdds()),
+      this.every(Math.min(60, snapshotSeconds / 4), "holdings", () => this.trackHoldings()),
       this.every(30, "epochs", () => this.runEpochs()),
       this.every(60, "wig price", () => this.postWigPrice()),
-      this.every(300, "clean up", () => this.cleanUp()),
     ]);
   }
 }

@@ -20,7 +20,7 @@ export type Market = {
   learn(live: string[]): Promise<void>;
   /** Measures the USD liquidity of known tokens again. */
   measure(mints: string[]): Promise<void>;
-  /** Whether a token someone asked for may have rounds. */
+  /** Whether a token someone asked for may be listed. */
   check(mint: string): Promise<Check>;
 };
 
@@ -195,7 +195,7 @@ export class LiveMarket implements Market {
     const [row] = await this.survey([token], age > this.cfg.maxAgeDays * 86_400_000 ? "established" : "new");
     const least = `$${this.cfg.minLiquidityUsd.toLocaleString("en-US")}`;
     if (row.liquidityUsd === null) return no("Couldn't find a pool with a known price for this token.");
-    if (!isLiquid(row, this.cfg.minLiquidityUsd)) return no(`It has $${Math.round(row.liquidityUsd).toLocaleString("en-US")} of liquidity. Rounds need at least ${least}.`);
+    if (!isLiquid(row, this.cfg.minLiquidityUsd)) return no(`It has $${Math.round(row.liquidityUsd).toLocaleString("en-US")} of liquidity. Listing needs at least ${least}.`);
     const { agreed, rejected } = await this.prices([mint]);
     if (agreed.has(mint)) return { ok: true, token: row };
     const [bad] = rejected;

@@ -46,7 +46,7 @@ export class Notifier {
   }
 
   confirmEmail = (to: string, token: string) =>
-    this.email(to, "Confirm your email for wig.fun", `Get an email when your rounds end? Confirm here:\n\n${this.opts.site}/api/accounts/email/confirm?token=${token}\n\nIf you didn't ask for this, ignore it and you won't hear from us.`);
+    this.email(to, "Confirm your email for wig.fun", `Get an email when your calls end? Confirm here:\n\n${this.opts.site}/api/accounts/email/confirm?token=${token}\n\nIf you didn't ask for this, ignore it and you won't hear from us.`);
 
   /** Through Resend's API. */
   private async email(to: string, subject: string, text: string) {

@@ -1,9 +1,12 @@
 import { createServer, type IncomingMessage } from "node:http";
 import { PublicKey } from "@solana/web3.js";
-import { EXPIRIES, type SideName } from "@wig/client";
-import type { Keeper, OpenRequest } from "./keeper";
+import { DEADLINE_HOURS, PRICE_SCALE } from "@wig/client";
+import type { Chain } from "./chain";
+import type { Keeper } from "./keeper";
+import type { OddsStore } from "./odds-store";
+import type { CallRequest } from "./quotes";
+import type { FundingFlags } from "./screen";
 import { toPublic, type TokenStore } from "./tokens";
-import type { VolumeStore } from "./volume";
 
 const MAX_BODY = 2_000;
 export class BadRequest extends Error {}
@@ -26,42 +29,38 @@ export async function readBody(req: IncomingMessage): Promise<Record<string, unk
   }
 }
 
-export function readOpen(b: Record<string, unknown>): OpenRequest {
-  const duration = Number(b.duration);
-  if (!Object.values(EXPIRIES).some((e) => e.includes(duration))) throw new BadRequest("Pick one of the listed expiries.");
-  return { mint: key(b.mint), user: key(b.user), duration, ...readCall(b), holds: b.holds === true };
-}
-
-export function readCall(b: Record<string, unknown>): { side: SideName; stake: bigint; risk: number } {
-  const risk = Number(b.risk);
+/** A call request from the app. `target` is a USD price; `stake` is lamports. */
+export function readCall(b: Record<string, unknown>): CallRequest {
+  const risk = Number(b.risk), hours = Number(b.hours), target = Number(b.target);
   if (b.side !== "up" && b.side !== "down") throw new BadRequest("Pick Up or Down.");
+  if (!DEADLINE_HOURS.includes(hours as (typeof DEADLINE_HOURS)[number])) throw new BadRequest("Pick one of the listed deadlines.");
+  if (!(target > 0) || !Number.isFinite(target) || target * PRICE_SCALE >= 2 ** 63) throw new BadRequest("Bad target price.");
   if (!Number.isInteger(risk) || risk < 5 || risk > 100 || risk % 5) throw new BadRequest("Risk must be 5 to 100, in steps of 5.");
   if (!/^[1-9]\d{0,18}$/.test(String(b.stake))) throw new BadRequest("Bad stake.");
-  return { side: b.side, stake: BigInt(String(b.stake)), risk };
+  return { user: key(b.user), mint: key(b.mint), side: b.side, hours, target, stake: BigInt(String(b.stake)), risk };
 }
 
-/** Same answer for a minute, and concurrent requests share one lookup. */
-function remember<T>(load: (key: string) => Promise<T>, ttl = 60_000) {
-  const seen = new Map<string, { at: number; value: Promise<T> }>();
-  return (k: string): Promise<T> => {
-    const hit = seen.get(k);
-    if (hit && Date.now() - hit.at < ttl) return hit.value;
-    if (seen.size > 1000) seen.clear();
-    const value = load(k);
-    seen.set(k, { at: Date.now(), value });
-    value.catch(() => seen.delete(k));
-    return value;
-  };
-}
+const sol = (v: { toString(): string } | bigint) => Number(v.toString()) / 1e9;
 
 /**
- * GET /tokens: category, launchpad, quote asset and liquidity of every token the keeper knows.
- * GET /check?mint=: whether a round may be opened for a token, and if not, why.
- * GET /analytics?days=: volume per expiry, over all time without `days`.
- * POST /open: a transaction for the first caller to sign, which opens a round and places their call.
+ * GET /tokens: what the keeper knows about each token.
+ * GET /check?mint=: whether a token can be called, and if not, why.
+ * GET /odds?mint=: the target slider for each side and deadline.
+ * POST /quote: a transaction placing one call on signed terms, for the caller to sign.
+ * POST /price: the odds a call would get, unsigned: for practice calls.
+ * GET /vault: the vault's balance, open liability, all-time results and edge.
+ * GET /leaderboard?days=: wallets by profit, with hit rates.
+ * GET /calls?user=: a wallet's settled calls, including ones closed on chain.
+ * GET /analytics?days=: settled calls by deadline.
+ * GET /flags: wallets first funded by the same wallet, for review.
  */
-export function serveApi(store: TokenStore, volume: VolumeStore, keeper: Pick<Keeper, "check" | "openRound">, port: number, host: string) {
-  const check = remember((mint) => keeper.check(mint));
+export function serveApi(deps: { tokens: TokenStore; odds: OddsStore; funding: FundingFlags; chain: Chain; keeper: Pick<Keeper, "check" | "odds" | "quote" | "price"> }, port: number, host: string) {
+  const { tokens, odds, funding, chain, keeper } = deps;
+  const days = (url: URL) => {
+    const d = Number(url.searchParams.get("days") ?? 0);
+    if (!(d >= 0)) throw new BadRequest("Bad number of days.");
+    return d ? Math.floor(Date.now() / 1000 - d * 86400) : 0;
+  };
   return createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://keeper");
     const reply = (status: number, value: unknown) => {
@@ -69,24 +68,52 @@ export function serveApi(store: TokenStore, volume: VolumeStore, keeper: Pick<Ke
       res.end(JSON.stringify(value));
     };
     try {
-      if (req.method === "GET" && url.pathname === "/tokens") return reply(200, [...store.all().values()].map(toPublic));
-      if (req.method === "GET" && url.pathname === "/check") {
-        const v = await check(key(url.searchParams.get("mint")).toBase58());
+      const route = `${req.method} ${url.pathname}`;
+      if (route === "GET /tokens") return reply(200, [...tokens.all().values()].map(toPublic));
+      if (route === "GET /check") {
+        const v = await keeper.check(key(url.searchParams.get("mint")).toBase58());
         return reply(200, v.ok ? { ok: true, token: toPublic(v.token) } : v);
       }
-      if (req.method === "GET" && url.pathname === "/analytics") {
-        const days = Number(url.searchParams.get("days") ?? 0);
-        if (!(days >= 0)) throw new BadRequest("Bad number of days.");
-        return reply(200, volume.report(days ? Math.floor(Date.now() / 1000 - days * 86400) : 0));
+      if (route === "GET /odds") {
+        const o = await keeper.odds(key(url.searchParams.get("mint")).toBase58());
+        return reply("error" in o ? 409 : 200, o);
       }
-      if (req.method === "POST" && url.pathname === "/open") {
-        const opened = await keeper.openRound(readOpen(await readBody(req)));
-        return reply("error" in opened ? 409 : 200, opened);
+      if (route === "POST /quote") {
+        const q = await keeper.quote(readCall(await readBody(req)));
+        return reply("error" in q ? 409 : 200, q);
       }
+      if (route === "POST /price") {
+        const b = await readBody(req);
+        const { mint, side, hours, target } = readCall({ ...b, user: PublicKey.default.toBase58(), stake: "1", risk: 100 });
+        const p = await keeper.price({ mint, side, hours, target });
+        return reply("error" in p ? 409 : 200, p);
+      }
+      if (route === "GET /vault") {
+        const { house, balance, capital } = await chain.vault();
+        const kept = sol(house.totalKept), paid = sol(house.totalPaid), hitAtRisk = sol(house.totalHitAtRisk);
+        const c = odds.calibration();
+        return reply(200, {
+          balance: sol(balance), capital: sol(capital), openLiability: sol(house.openLiability), openStake: sol(house.openStake),
+          calls: house.calls.toNumber(), hits: house.hits.toNumber(), kept, paid,
+          // What the vault made, over the at-risk SOL it took on: at-risk kept from misses, less what hits won on top of theirs.
+          profit: kept - (paid - hitAtRisk), edge: kept + hitAtRisk > 0 ? (kept - (paid - hitAtRisk)) / (kept + hitAtRisk) : null,
+          swept: sol(house.totalSwept), deposited: sol(house.deposited), withdrawn: sol(house.withdrawn),
+          shownChance: c.calls ? c.shown : null, hitRate: c.calls ? c.hits / c.calls : null,
+          limits: {
+            maxPayoutPct: house.params.maxPayoutBps / 100, maxTokenOpenPct: house.params.maxTokenOpenBps / 100,
+            maxTotalOpenPct: house.params.maxTotalOpenBps / 100, maxTokenDailyPct: house.params.maxTokenDailyBps / 100,
+            maxMultiplier: house.params.maxMultiplierBps / 10_000, paused: house.params.paused,
+          },
+        });
+      }
+      if (route === "GET /leaderboard") return reply(200, odds.leaderboard(days(url)));
+      if (route === "GET /calls") return reply(200, odds.results(key(url.searchParams.get("user")).toBase58()));
+      if (route === "GET /analytics") return reply(200, odds.analytics(days(url)));
+      if (route === "GET /flags") return reply(200, funding.groups());
       reply(404, { error: "Not found" });
     } catch (e) {
       if (!(e instanceof BadRequest)) console.log(`${new Date().toISOString()} FAILED ${url.pathname}: ${(e as Error).message}`);
-      reply(e instanceof BadRequest ? 400 : 502, { error: e instanceof BadRequest ? e.message : "Couldn't check that right now. Try again." });
+      reply(e instanceof BadRequest ? 400 : 502, { error: e instanceof BadRequest ? e.message : "Couldn't do that right now. Try again." });
     }
   }).listen(port, host);
 }

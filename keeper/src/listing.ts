@@ -1,9 +1,8 @@
-import type { Category } from "@wig/client";
 import type { JupiterToken } from "./jupiter";
 import { MAJORS } from "./majors";
 
 /** `new` and `established` are filtered from Jupiter's most traded tokens. `majors` is a fixed list. */
-export type { Category };
+export type Category = "new" | "established" | "majors";
 
 export const volume = (t: JupiterToken) => (t.stats24h?.buyVolume ?? 0) + (t.stats24h?.sellVolume ?? 0);
 
@@ -34,14 +33,14 @@ export function shortlist(tokens: JupiterToken[], now: number, rules: Rules): { 
 }
 
 /**
- * The liquidity floor. Every way a token can get a new round goes through this: automatic tracking, tokens people
- * called, and rounds people open themselves. Unknown liquidity fails. Majors aren't priced from a pool, so they pass.
+ * The liquidity floor for listing. Every way a token gets listed goes through this: automatic tracking, tokens people
+ * called, and tokens people ask for. Unknown liquidity fails. Majors aren't priced from a pool, so they pass.
  */
 export const isLiquid = (t: { category: Category; liquidityUsd: number | null } | undefined, minLiquidityUsd: number) =>
   !!t && (t.category === "majors" || (t.liquidityUsd ?? 0) >= minLiquidityUsd);
 
 /**
- * Which tokens get rolling rounds. Tokens that aren't `liquid` are out, however they were added. Over the limit, the
+ * Which tokens are listed. Tokens that aren't `liquid` are out, however they were added. Over the limit, the
  * least recently called and then the least traded are left out.
  */
 export function trackedSet(majors: string[], called: Map<string, number>, auto: string[], liquid: (mint: string) => boolean, now: number, keep: number, max: number): string[] {
@@ -49,6 +48,6 @@ export function trackedSet(majors: string[], called: Map<string, number>, auto: 
   return [...new Set([...majors, ...[...recent, ...auto].filter(liquid)])].slice(0, max);
 }
 
-/** Dollar stablecoins, whose rounds would be decided by noise. Jupiter doesn't tag them all, so this goes by price. */
+/** Dollar stablecoins, whose calls would be decided by noise. Jupiter doesn't tag them all, so this goes by price. */
 export const isStable = (t: JupiterToken) =>
   Math.abs((t.usdPrice ?? 0) - 1) < 0.02 && Math.abs(t.stats24h?.priceChange ?? 0) < 0.5;

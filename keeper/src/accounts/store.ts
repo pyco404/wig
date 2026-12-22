@@ -6,21 +6,22 @@ import type { SideName } from "@wig/client";
 export const PRACTICE_LAMPORTS = 1_000_000_000n;
 
 export type PracticeCall = {
-  id: number; wallet: string; round: string; mint: string; duration: number; roundId: number;
-  side: SideName; stake: bigint; atRisk: bigint; risk: number; maxMoveBps: number; lockTs: number; endTs: number; placedTs: number;
-  status: "open" | "won" | "lost" | "refunded"; payout: bigint;
-  /** "round": the real round's own result. "price": the real round had too few callers, so the price decided. */
-  basis: "round" | "price" | null;
+  id: number; wallet: string; mint: string; side: SideName; entry: number; target: number; placedTs: number; deadlineTs: number;
+  stake: bigint; atRisk: bigint; risk: number; multiplierBps: number; chanceBps: number;
+  status: "open" | "hit" | "miss" | "refunded"; payout: bigint; hitTs: number | null;
 };
-export type NewCall = Omit<PracticeCall, "id" | "status" | "payout" | "basis">;
+export type NewCall = Omit<PracticeCall, "id" | "status" | "payout" | "hitTs">;
 type Row = Record<string, string | number | null>;
 
 const toCall = (r: Row): PracticeCall => ({
-  id: r.id as number, wallet: r.wallet as string, round: r.round as string, mint: r.mint as string, duration: r.duration as number,
-  roundId: r.round_id as number, side: r.side as SideName, stake: BigInt(r.stake!), atRisk: BigInt(r.at_risk!), risk: r.risk as number,
-  maxMoveBps: r.max_move_bps as number, lockTs: r.lock_ts as number, endTs: r.end_ts as number, placedTs: r.placed_ts as number,
-  status: r.status as PracticeCall["status"], payout: BigInt(r.payout!), basis: r.basis as PracticeCall["basis"],
+  id: r.id as number, wallet: r.wallet as string, mint: r.mint as string, side: r.side as SideName, entry: r.entry as number, target: r.target as number,
+  placedTs: r.placed_ts as number, deadlineTs: r.deadline_ts as number, stake: BigInt(r.stake!), atRisk: BigInt(r.at_risk!), risk: r.risk as number,
+  multiplierBps: r.multiplier_bps as number, chanceBps: r.chance_bps as number, status: r.status as PracticeCall["status"], payout: BigInt(r.payout!),
+  hitTs: r.hit_ts as number | null,
 });
+
+/** At most this many open practice calls per wallet. */
+const MAX_OPEN = 10;
 
 /** Everything about people that isn't on-chain. Amounts are lamports, stored as text. */
 export class AccountStore {
@@ -30,14 +31,14 @@ export class AccountStore {
     this.db.exec(`PRAGMA journal_mode=WAL;
       CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS users (wallet TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE, referrer TEXT, created_ts INTEGER NOT NULL, practice TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS practice (
-        id INTEGER PRIMARY KEY, wallet TEXT NOT NULL, round TEXT NOT NULL, mint TEXT NOT NULL, duration INTEGER NOT NULL, round_id INTEGER NOT NULL,
-        side TEXT NOT NULL, stake TEXT NOT NULL, at_risk TEXT NOT NULL, risk INTEGER NOT NULL, max_move_bps INTEGER NOT NULL, lock_ts INTEGER NOT NULL, end_ts INTEGER NOT NULL,
-        placed_ts INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'open', payout TEXT NOT NULL DEFAULT '0', basis TEXT, UNIQUE (wallet, round));
+      CREATE TABLE IF NOT EXISTS practice_calls (
+        id INTEGER PRIMARY KEY, wallet TEXT NOT NULL, mint TEXT NOT NULL, side TEXT NOT NULL, entry REAL NOT NULL, target REAL NOT NULL,
+        placed_ts INTEGER NOT NULL, deadline_ts INTEGER NOT NULL, stake TEXT NOT NULL, at_risk TEXT NOT NULL, risk INTEGER NOT NULL,
+        multiplier_bps INTEGER NOT NULL, chance_bps INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'open', payout TEXT NOT NULL DEFAULT '0', hit_ts INTEGER);
       CREATE TABLE IF NOT EXISTS push (endpoint TEXT PRIMARY KEY, wallet TEXT NOT NULL, subscription TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS emails (wallet TEXT PRIMARY KEY, email TEXT NOT NULL, token TEXT NOT NULL UNIQUE, confirmed INTEGER NOT NULL DEFAULT 0);
       CREATE TABLE IF NOT EXISTS email_sends (wallet TEXT NOT NULL, ts INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS notified (round TEXT PRIMARY KEY, ts INTEGER NOT NULL)`);
+      CREATE TABLE IF NOT EXISTS notified_calls (call TEXT PRIMARY KEY, ts INTEGER NOT NULL)`);
   }
   private all = (sql: string, ...args: (string | number | null)[]) => this.db.prepare(sql).all(...args) as Row[];
   private one = (sql: string, ...args: (string | number | null)[]) => this.db.prepare(sql).get(...args) as Row | undefined;
@@ -69,26 +70,28 @@ export class AccountStore {
   }
   referrals = (wallet: string) => this.one("SELECT count(*) AS n FROM users WHERE referrer = ?", wallet)!.n as number;
 
-  practiceCalls = (wallet: string) => this.all("SELECT * FROM practice WHERE wallet = ? ORDER BY id DESC LIMIT 50", wallet).map(toCall);
-  openPractice = () => this.all("SELECT * FROM practice WHERE status = 'open'").map(toCall);
+  practiceCalls = (wallet: string) => this.all("SELECT * FROM practice_calls WHERE wallet = ? ORDER BY id DESC LIMIT 50", wallet).map(toCall);
+  openPractice = () => this.all("SELECT * FROM practice_calls WHERE status = 'open'").map(toCall);
 
   /** Takes the stake from the virtual balance. Returns why not, or null. */
   placePractice(c: NewCall): string | null {
     return this.atomic(() => {
       const balance = BigInt(this.one("SELECT practice FROM users WHERE wallet = ?", c.wallet)!.practice!);
       if (c.stake > balance) return "That's more than your practice balance.";
-      if (this.one("SELECT 1 AS x FROM practice WHERE wallet = ? AND round = ?", c.wallet, c.round)) return "You already have a practice call in this round.";
+      if ((this.one("SELECT count(*) AS n FROM practice_calls WHERE wallet = ? AND status = 'open'", c.wallet)!.n as number) >= MAX_OPEN)
+        return `You can have ${MAX_OPEN} practice calls open at a time.`;
       this.run("UPDATE users SET practice = ? WHERE wallet = ?", (balance - c.stake).toString(), c.wallet);
-      this.run(`INSERT INTO practice (wallet, round, mint, duration, round_id, side, stake, at_risk, risk, max_move_bps, lock_ts, end_ts, placed_ts)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, c.wallet, c.round, c.mint, c.duration, c.roundId, c.side, c.stake.toString(), c.atRisk.toString(), c.risk, c.maxMoveBps, c.lockTs, c.endTs, c.placedTs);
+      this.run(`INSERT INTO practice_calls (wallet, mint, side, entry, target, placed_ts, deadline_ts, stake, at_risk, risk, multiplier_bps, chance_bps)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, c.wallet, c.mint, c.side, c.entry, c.target, c.placedTs, c.deadlineTs, c.stake.toString(),
+        c.atRisk.toString(), c.risk, c.multiplierBps, c.chanceBps);
       return null;
     });
   }
   /** Ends a practice call and credits its payout. False if it had already ended. */
-  finishPractice(id: number, status: "won" | "lost" | "refunded", payout: bigint, basis: "round" | "price" | null): boolean {
+  finishPractice(id: number, status: "hit" | "miss" | "refunded", payout: bigint, hitTs: number | null): boolean {
     return this.atomic(() => {
-      if (!this.run("UPDATE practice SET status = ?, payout = ?, basis = ? WHERE id = ? AND status = 'open'", status, payout.toString(), basis, id)) return false;
-      const { wallet } = this.one("SELECT wallet FROM practice WHERE id = ?", id)!;
+      if (!this.run("UPDATE practice_calls SET status = ?, payout = ?, hit_ts = ? WHERE id = ? AND status = 'open'", status, payout.toString(), hitTs, id)) return false;
+      const { wallet } = this.one("SELECT wallet FROM practice_calls WHERE id = ?", id)!;
       const balance = BigInt(this.one("SELECT practice FROM users WHERE wallet = ?", wallet)!.practice!);
       this.run("UPDATE users SET practice = ? WHERE wallet = ?", (balance + payout).toString(), wallet);
       return true;
@@ -122,8 +125,8 @@ export class AccountStore {
   stopEmail = (token: string) => this.run("DELETE FROM emails WHERE token = ?", token) > 0;
   dropEmail = (wallet: string) => this.run("DELETE FROM emails WHERE wallet = ?", wallet);
 
-  /** True the first time it's asked about a round. */
-  firstNotice = (round: string, now: number) => this.run("INSERT OR IGNORE INTO notified VALUES (?, ?)", round, now) > 0;
-  /** Wallets that want to hear about their rounds. */
+  /** True the first time it's asked about a call. */
+  firstNotice = (call: string, now: number) => this.run("INSERT OR IGNORE INTO notified_calls VALUES (?, ?)", call, now) > 0;
+  /** Wallets that want to hear how their calls ended. */
   listening = () => new Set(this.all("SELECT wallet FROM push UNION SELECT wallet FROM emails WHERE confirmed = 1").map((r) => r.wallet as string));
 }

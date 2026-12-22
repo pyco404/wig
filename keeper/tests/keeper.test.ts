@@ -1,15 +1,13 @@
-import { confirm, durationLabel, EXPIRIES, lossOf, moveFactor, winOf } from "@wig/client";
+import { confirm } from "@wig/client";
 import { Keeper } from "../src/keeper";
 import type { Feed } from "../src/feed";
 import { pacedFetch } from "../src/http";
 import { changes, HoldingStore, minimums, type Snapshot } from "../src/holdings";
 import * as anchor from "@coral-xyz/anchor";
-import type { RoundAccount } from "@wig/client";
 import { describe, expect, it } from "vitest";
 import { byDepth, doubtful, type Pair } from "../src/dexscreener";
 import { divergence, vet } from "../src/feed";
 import type { JupiterToken } from "../src/jupiter";
-import { needsSamples, nextAction } from "../src/lifecycle";
 import { isLiquid, isStable, shortlist, trackedSet } from "../src/listing";
 import { curveUsd, decodeCurve, reserveUsd } from "../src/curves";
 import { identify, LAUNCHLAB_PROGRAM, DBC_PROGRAM, PUMP_PROGRAM, ETCHY_PROGRAM } from "../src/launchpads";
@@ -17,12 +15,12 @@ import { readMint } from "../src/mainnet";
 import { MAJORS, readPyth } from "../src/majors";
 import { deepestPool } from "../src/market";
 import { TokenStore, toPublic, type TokenRow } from "../src/tokens";
-import { readOpen } from "../src/api";
+import { readCall } from "../src/api";
+import { OddsStore } from "../src/odds-store";
 import { PublicKey } from "@solana/web3.js";
 import { split } from "../src/distributor";
 import { checkQuote } from "../src/swap";
-import { sampling, SampleStore, toOnChain, twap } from "../src/twap";
-import { VolumeStore } from "../src/volume";
+import { SampleStore, toOnChain, twap } from "../src/twap";
 
 const every10 = (from: number, to: number, price: (ts: number) => number) =>
   Array.from({ length: (to - from) / 10 + 1 }, (_, i) => ({ ts: from + i * 10, price: price(from + i * 10) }));
@@ -268,119 +266,41 @@ describe("token store and API", () => {
     });
     expect(toPublic({ ...row, launchpad: null, quoteMint: null })).toMatchObject({ launchpad: null, quote_asset: null });
   });
-  it("only accepts well-formed requests to open a round", () => {
+  it("only accepts well-formed call requests", () => {
     const wsol = "So11111111111111111111111111111111111111112";
-    const good = { mint: wsol, user: wsol, duration: 3600, side: "up", stake: "100000000", risk: 25, holds: false };
-    expect(readOpen(good)).toMatchObject({ duration: 3600, stake: 100_000_000n });
-    for (const bad of [{ mint: "x" }, { duration: 60 }, { duration: 30 * 86400 }, { side: "sideways" }, { stake: "-1" }, { stake: "1.5" }, { risk: 101 }, { risk: "abc" }]) {
-      expect(() => readOpen({ ...good, ...bad })).toThrow();
+    const good = { mint: wsol, user: wsol, hours: 4, side: "up", target: 0.0012, stake: "100000000", risk: 25 };
+    expect(readCall(good)).toMatchObject({ hours: 4, target: 0.0012, stake: 100_000_000n, risk: 25 });
+    for (const bad of [{ mint: "x" }, { hours: 3 }, { hours: 48 }, { side: "sideways" }, { target: 0 }, { target: -1 }, { target: "abc" }, { target: 1e10 },
+      { stake: "-1" }, { stake: "1.5" }, { risk: 101 }, { risk: 7 }, { risk: "abc" }]) {
+      expect(() => readCall({ ...good, ...bad })).toThrow();
     }
   });
 });
 
-describe("expiries", () => {
-  it("depend on the kind of token", () => {
-    const labels = Object.fromEntries(Object.entries(EXPIRIES).map(([c, e]) => [c, e.map(durationLabel)]));
-    expect(labels).toEqual({ new: ["15m", "1h", "4h"], established: ["1h", "4h", "24h"], majors: ["1h", "4h", "24h", "7d"] });
-  });
-  it("set how often prices are sampled", () => {
-    const of = (d: number) => sampling(d, { twapWindow: 300, sampleSeconds: 10 });
-    expect(of(900)).toEqual({ window: 120, every: 10 });
-    expect(of(3600)).toEqual({ window: 300, every: 20 });
-    for (const d of [4 * 3600, 86400, 7 * 86400]) expect(of(d)).toEqual({ window: 300, every: 30 });
-  });
-});
-
-describe("volume per expiry", () => {
-  const SOL = 1_000_000_000;
-  const row = (duration: number, openTs: number, stake: [number, number], key = PublicKey.unique()) => ({
-    key,
-    account: {
-      mint: PublicKey.unique(), duration: new anchor.BN(duration), openTs: new anchor.BN(openTs), upCount: 1, downCount: stake[1] ? 1 : 0,
-      upStake: new anchor.BN(stake[0] * SOL), downStake: new anchor.BN(stake[1] * SOL), upAtRisk: new anchor.BN(stake[0] * SOL / 4), downAtRisk: new anchor.BN(stake[1] * SOL / 4),
-    } as unknown as RoundAccount,
-  });
-  it("adds up rounds once each, by expiry and category", () => {
-    const v = new VolumeStore(":memory:");
-    const key = PublicKey.unique();
-    v.record(row(900, 100, [1, 0], key), "new");
-    v.record(row(900, 100, [1, 3], key), "new");
-    v.record(row(3600, 200, [2, 2]), "new");
-    v.record(row(3600, 300, [4, 0]), "majors");
-    const { expiries } = v.report(0);
-    expect(expiries.map((e) => [e.expiry, e.rounds, e.calls, e.stake_sol, e.at_risk_sol])).toEqual([
-      ["15m", 1, 2, 4, 1], ["1h", 2, 3, 8, 2], ["4h", 0, 0, 0, 0], ["24h", 0, 0, 0, 0], ["7d", 0, 0, 0, 0],
-    ]);
-    expect(expiries[1].by_category).toEqual({ new: { rounds: 1, calls: 2, stake_sol: 4, at_risk_sol: 1 }, majors: { rounds: 1, calls: 1, stake_sol: 4, at_risk_sol: 1 } });
-    expect(v.report(250).expiries.map((e) => e.stake_sol)).toEqual([0, 4, 0, 0, 0]);
-  });
-});
-
-describe("round actions", () => {
-  const bn = (n: number) => new anchor.BN(n);
-  const DAY = 86400;
-  const round = (over: object) => ({
-    status: { open: {} }, duration: bn(3600), lockTs: bn(1000), endTs: bn(4600), settledTs: bn(0), upAtRisk: bn(1), downAtRisk: bn(1),
-    owed: bn(2), upCount: 1, downCount: 1, ...over,
-  }) as unknown as RoundAccount;
-  const act = (over: object, now: number) => nextAction(round(over), now, 30 * DAY);
-  it("open", () => {
-    expect(act({}, 999)).toBe("none");
-    expect(act({}, 1000)).toBe("lock");
-    expect(act({ downAtRisk: bn(0) }, 1000)).toBe("cancel");
-    // Refund delay is max(1h, duration)
-    expect(act({}, 1000 + 3600)).toBe("cancel");
-    expect(act({ duration: bn(DAY), endTs: bn(1000 + DAY) }, 1000 + DAY - 1)).toBe("lock");
-  });
-  it("rounds from before the caps are refunded at once", () => {
-    expect(act({ maxMoveBps: 0 }, 1)).toBe("cancel");
-    expect(act({ maxMoveBps: 0, status: { locked: {} } }, 1001)).toBe("cancel");
-    expect(act({ maxMoveBps: 0, status: { cancelled: {} } }, 1001)).toBe("none");
-  });
-  it("locked", () => {
-    const locked = { status: { locked: {} } };
-    expect(act(locked, 4599)).toBe("none");
-    expect(act(locked, 4600)).toBe("settle");
-    expect(act(locked, 4600 + 3599)).toBe("settle");
-    expect(act(locked, 4600 + 3600)).toBe("cancel");
-    expect(act({ ...locked, duration: bn(7 * DAY) }, 4600 + 7 * DAY - 1)).toBe("settle");
-  });
-  it("final", () => {
-    const won = { status: { upWon: {} }, settledTs: bn(5000) };
-    expect(act(won, 5000 + 31 * DAY)).toBe("none");
-    expect(act({ ...won, owed: bn(0) }, 6000)).toBe("none");
-    expect(act({ ...won, owed: bn(0) }, 5000 + 30 * DAY)).toBe("close");
-    expect(act({ status: { cancelled: {} }, owed: bn(0), upCount: 0, downCount: 0 }, 5000)).toBe("close");
-  });
-  it("samples only around a deadline", () => {
-    expect(needsSamples(round({}), 689, 300, 10)).toBe(false);
-    expect(needsSamples(round({}), 690, 300, 10)).toBe(true);
-    expect(needsSamples(round({}), 1011, 300, 10)).toBe(false);
-    expect(needsSamples(round({ status: { locked: {} } }), 4500, 300, 10)).toBe(true);
-  });
-});
-
-describe("dead tokens", () => {
+describe("calls", () => {
   const bn = (n: number | bigint) => new anchor.BN(n.toString());
-  const [mint, key] = [PublicKey.unique(), PublicKey.unique()];
+  const [mint, key, user] = [PublicKey.unique(), PublicKey.unique(), PublicKey.unique()];
   const SOL = 1_000_000_000n;
-  const [LOCK, END] = [1000, 1000 + 3600];
+  const [PLACED, DEADLINE] = [1000, 1000 + 3600];
   type Quote = number | "none" | "outage" | [number, number];
 
-  /** Runs the keeper's own jobs every 10 seconds through a 1h round of a token that starts at $1. */
-  async function run(quote: (ts: number) => Quote, { until = END + 3700, down = () => false }: { until?: number; down?: (ts: number) => boolean } = {}) {
-    let now = LOCK;
+  /**
+   * Runs the keeper's own jobs every 5 seconds through a 1h call on a token that starts at $1: risk 50% of 1 SOL at 3x.
+   * `traded`: whether the caller has traded the token by then.
+   */
+  async function run(quote: (ts: number) => Quote, o: { side?: "up" | "down"; target?: number; until?: number; traded?: (ts: number) => boolean } = {}) {
+    const { side = "up", target = 1.5, until = DEADLINE + 600, traded = () => false } = o;
+    let now = PLACED;
     const account = {
-      mint, duration: bn(3600), id: bn(0), status: { locked: {} }, openTs: bn(100), lockTs: bn(LOCK), endTs: bn(END), settledTs: bn(0),
-      startPrice: bn(toOnChain(1)), maxMoveBps: 5000, upStake: bn(SOL), downStake: bn(SOL), upAtRisk: bn(SOL), downAtRisk: bn(SOL), upCount: 1, downCount: 1, owed: bn(2n * SOL),
+      user, mint, side: { [side]: {} }, nonce: bn(7), entryPrice: bn(toOnChain(1)), targetPrice: bn(toOnChain(target)), placedTs: bn(PLACED),
+      deadlineTs: bn(DEADLINE), stake: bn(SOL), atRisk: bn(SOL / 2n), payout: bn((3n * SOL) / 2n), capacityReleased: true, chanceBps: 2500, multiplierBps: 30_000,
     };
-    const ended: { how: "settled" | "refunded"; price: bigint; at: number }[] = [];
-    const finish = (how: "settled" | "refunded", price: bigint) => ended.push({ how, price, at: now });
+    const ended: { outcome: Record<string, { hitTs?: number }>; at: number }[] = [];
     const chain = {
       now: async () => now, signer: { publicKey: key },
-      rounds: async (status: string) => (status === "locked" && !ended.length ? [{ key, account }] : []),
-      boostVault: async () => ({ currentEpoch: bn(0) }), send: async () => "",
-      ix: { settleRound: async (_: unknown, __: unknown, ___: unknown, price: bigint) => finish("settled", price), cancelRound: async () => finish("refunded", 0n) },
+      calls: async (status: string) => (status === "open" && !ended.length ? [{ key, account }] : []),
+      boostVault: async () => ({ currentEpoch: bn(0) }), house: async () => ({ params: { minHitDelay: bn(900) } }), send: async () => "",
+      ix: { settleCall: async (_: unknown, __: unknown, ___: unknown, outcome: Record<string, { hitTs?: number }>) => ended.push({ outcome, at: now }) },
     };
     const requests: number[] = [];
     const market = {
@@ -395,60 +315,69 @@ describe("dead tokens", () => {
         return { ...none, rejected: [{ mint: m, price: { usd: q[0], source: "Jupiter" }, reference: q[1] }] };
       },
     };
-    const cfg = { twapWindow: 300, sampleSeconds: 10, watchSeconds: 10, fallingSeconds: 5, concurrency: 1, retentionDays: 30, callTrackingSeconds: 1, maxTracked: 1, minLiquidityUsd: 1, expiries: EXPIRIES };
-    const keeper = new Keeper(chain as never, new SampleStore(":memory:"), new HoldingStore(":memory:"), market as never,
-      new TokenStore(":memory:"), new VolumeStore(":memory:"), cfg as never);
-    // The usual passes every 10 seconds, and the one for falling tokens every 5.
+    const cfg = { sampleSeconds: 10, twapWindow: 300, maxGapSeconds: 600, deadAfterSeconds: 60, fallingSeconds: 5, concurrency: 1, voidCheckSeconds: 300 };
+    const odds = new OddsStore(":memory:");
+    const samples = new SampleStore(":memory:");
+    const keeper = new Keeper({
+      chain: chain as never, samples, market: market as never, odds, tokens: new TokenStore(":memory:"), holdings: new HoldingStore(":memory:"),
+      history: null as never, holders: null as never, funding: null as never, clock: () => now,
+      trades: { traded: async () => traded(now) },
+    }, cfg as never);
+    // Calls and their prices every 10 seconds, and falling tokens every 5.
     for (; now <= until && !ended.length; now += 5) {
-      if (down(now)) continue;
       if (now % 10 === 0) {
-        await keeper.advanceRounds();
-        await keeper.sample().catch(() => {});
+        await keeper.settleCalls();
+        await keeper.sampleOpen().catch(() => {});
       }
       await keeper.sampleFalling().catch(() => {});
     }
-    return { end: ended[0], requests };
+    return { end: ended[0], requests, results: odds.results(user.toBase58()) };
   }
 
-  it("a token that rugs to ~0 mid-round and has no price 10 seconds later pays Down in full", async () => {
-    const { end } = await run((ts) => (ts < 2000 ? 1 : ts < 2010 ? 0.0001 : "none"));
-    expect(end).toMatchObject({ how: "settled", price: toOnChain(0.0001) });
-    // After the round, and one more window for the price to come back. Long before anyone could refund it.
-    expect(end.at).toBe(END + 300);
-    for (const cap of [200, 5000, 10_000]) {
-      const f = moveFactor(toOnChain(1), end.price, cap);
-      expect(lossOf(SOL, f)).toBe(SOL);
-      expect(winOf(SOL, SOL, SOL, f)).toBe(SOL);
-    }
+  it("hits once the 5-minute TWAP reaches the target, and logs it", async () => {
+    const { end, results } = await run((ts) => (ts < 2000 ? 1 : 1.6));
+    // Settled on the pass after the sample that reached it.
+    expect(end).toEqual({ outcome: { hit: { hitTs: 2250 } }, at: 2260 });
+    expect(results).toMatchObject([{ status: "hit", hitTs: 2250, paid: String(SOL / 2n + (3n * SOL) / 2n), chanceBps: 2500 }]);
+  });
+  it("counts a hit only from 15 minutes after the call", async () => {
+    expect((await run((ts) => (ts < 1100 ? 1 : 1.6))).end.outcome).toEqual({ hit: { hitTs: PLACED + 900 } });
+  });
+  it("misses at the deadline when the target is never reached", async () => {
+    const { end, results } = await run((ts) => (ts < 2000 ? 1 : 1.49));
+    expect(end).toEqual({ outcome: { miss: {} }, at: DEADLINE + 10 });
+    expect(results[0]).toMatchObject({ status: "miss", paid: String(SOL / 2n) });
+  });
+  it("a Down call hits when the token rugs and its price stops; an Up call misses at the deadline", async () => {
+    const rug = (ts: number) => (ts < 2000 ? 1 : ts < 2020 ? 0.0001 : "none" as const);
+    expect(await run(rug, { side: "down", target: 0.8 }).then((r) => r.end)).toEqual({ outcome: { hit: { hitTs: 2000 } }, at: 2080 });
+    expect(await run(rug).then((r) => r.end)).toEqual({ outcome: { miss: {} }, at: DEADLINE });
+  });
+  it("a rug in the first 15 minutes counts from then", async () => {
+    const rug = (ts: number) => (ts < 1200 ? 1 : ts < 1220 ? 0.0001 : "none" as const);
+    expect((await run(rug, { side: "down", target: 0.8 })).end.outcome).toEqual({ hit: { hitTs: PLACED + 900 } });
   });
   it("counts sources that disagree as a pool drains, if both are down more than 90%", async () => {
-    expect((await run((ts) => (ts < 2000 ? 1 : ts < 2100 ? [0.001, 0.05] : "none"))).end).toMatchObject({ how: "settled", price: toOnChain(0.05) });
-    expect((await run((ts) => (ts < 2000 ? 1 : ts < 2100 ? [0.001, 0.8] : "none"))).end.how).toBe("refunded");
+    const drain = (ref: number) => (ts: number): Quote => (ts < 2000 ? 1 : ts < 2100 ? [0.001, ref] : "none");
+    expect((await run(drain(0.05), { side: "down", target: 0.8 })).end.outcome).toHaveProperty("hit");
+    expect((await run(drain(0.8), { side: "down", target: 0.5 })).end.outcome).toEqual({ refund: {} });
   });
-  it("settles a collapsed token even if the source then goes down, or the keeper does until after the refund delay", async () => {
-    const rug = (ts: number) => (ts < 2000 ? 1 : ts < 2100 ? 0.01 : "outage" as const);
-    expect((await run(rug)).end.how).toBe("settled");
-    expect((await run(rug, { down: (ts) => ts > 2200 && ts < END + 3650 })).end.how).toBe("settled");
+  it("refunds when prices go missing without a collapse", async () => {
+    expect((await run((ts) => (ts < 2000 ? 1 : "outage"))).end).toEqual({ outcome: { refund: {} }, at: DEADLINE + 10 });
+    expect((await run((ts) => (ts < 2000 ? 1 : ts < 2100 ? 0.11 : "none"), { side: "down", target: 0.05 })).end.outcome).toEqual({ refund: {} });
   });
-  it("refunds when the price wasn't collapsing: an outage, or a fall of 90% or less", async () => {
-    expect((await run((ts) => (ts < 2000 ? 1 : "outage"))).end).toMatchObject({ how: "refunded", at: END + 3600 });
-    expect((await run((ts) => (ts < 2000 ? 1 : "none"))).end.how).toBe("refunded");
-    expect((await run((ts) => (ts < 2000 ? 1 : ts < 2100 ? 0.11 : "none"))).end.how).toBe("refunded");
+  it("still hits after an outage if the target was reached before it", async () => {
+    expect((await run((ts) => (ts < 2000 ? 1 : ts < 2400 ? 1.6 : "outage"))).end.outcome).toEqual({ hit: { hitTs: 2250 } });
   });
-  it("refunds when the fall was a glitch, or the price came back", async () => {
-    expect((await run((ts) => (ts < 2000 ? 1 : ts === 2000 ? 0.01 : "none"))).end.how).toBe("refunded");
-    expect((await run((ts) => (ts < 2000 ? 1 : ts < 2100 ? 0.01 : ts < 2200 ? 0.5 : "none"))).end.how).toBe("refunded");
-    expect((await run((ts) => (ts < 2000 ? 1 : ts < 2100 ? 0.01 : ts < END + 60 ? "outage" : 0.5))).end.how).toBe("refunded");
+  it("voids the call when the caller trades its token, checked every 5 minutes", async () => {
+    const { end, results } = await run(() => 1, { traded: (ts) => ts >= 1500 });
+    expect(end).toEqual({ outcome: { void: {} }, at: 1600 });
+    expect(results[0]).toMatchObject({ status: "void", paid: String(SOL) });
   });
-  it("uses the ordinary TWAP whenever there is one", async () => {
-    expect((await run((ts) => (ts < 2000 ? 1 : 0.02))).end).toMatchObject({ how: "settled", price: toOnChain(0.02), at: END });
-    expect((await run(() => 1.5)).end).toMatchObject({ how: "settled", price: toOnChain(1.5), at: END });
-  });
-  it("asks for prices every 10 seconds between deadlines, every 5 while a token is down over 50%, and no more once it's dead", async () => {
-    const { requests } = await run((ts) => (ts < 2000 ? 1 : ts < 2100 ? 0.4 : ts < 2200 ? 0.0001 : "none"), { until: 4000 });
+  it("asks for prices every 10 seconds, every 5 while the token is down over 50%", async () => {
+    const { requests } = await run((ts) => (ts < 2000 ? 1 : ts < 2100 ? 0.4 : 1), { until: 2500 });
     expect(requests.filter((ts) => ts >= 1100 && ts < 1900).length).toBe(80);
-    expect(requests.filter((ts) => ts >= 2000 && ts < 2100 && ts % 10 === 5).length).toBe(10);
-    expect(requests.filter((ts) => ts >= 2300 && ts < 3800).length).toBe(150);
+    expect(requests.filter((ts) => ts >= 2010 && ts < 2100 && ts % 10 === 5).length).toBe(9);
   });
 });
 

@@ -1,14 +1,17 @@
 import { Connection } from "@solana/web3.js";
+import { serveApi } from "./api";
 import { Chain } from "./chain";
 import { assertNotMainnet, config, loadKeypair } from "./config";
-import { LiveMarket } from "./market";
-import { serveApi } from "./api";
-import { pacedFetch } from "./http";
+import { geckoBars } from "./gecko";
+import { PriceHistory } from "./history";
 import { HoldingStore } from "./holdings";
+import { pacedFetch } from "./http";
 import { Keeper } from "./keeper";
+import { LiveMarket } from "./market";
+import { OddsStore } from "./odds-store";
+import { FundingFlags, RpcHolders, RpcTradeHistory } from "./screen";
 import { TokenStore } from "./tokens";
 import { SampleStore } from "./twap";
-import { VolumeStore } from "./volume";
 
 const connection = new Connection(config.rpcUrl, { commitment: "confirmed", fetch: pacedFetch(config.rpcPerSecond) as typeof fetch, disableRetryOnRateLimit: true });
 await assertNotMainnet(connection);
@@ -18,8 +21,19 @@ if (!onChain.keeper.equals(chain.signer.publicKey)) {
   throw new Error(`Config expects keeper ${onChain.keeper}, but KEEPER_KEYPAIR is ${chain.signer.publicKey}`);
 }
 const tokens = new TokenStore(config.dbPath);
-const volume = new VolumeStore(config.dbPath);
+const samples = new SampleStore(config.dbPath);
+const odds = new OddsStore(config.dbPath);
+if (!odds.table()) console.log("No odds table yet, so no quotes: run `pnpm seed-odds` once.");
+const funding = new FundingFlags(config.dbPath, (user) => chain.firstFunder(user));
+const keeper = new Keeper({
+  chain, samples, tokens, odds, funding,
+  holdings: new HoldingStore(config.dbPath),
+  market: new LiveMarket(tokens, config),
+  history: new PriceHistory(config.dbPath, samples, geckoBars),
+  holders: new RpcHolders(config.dbPath),
+  // Swap in an indexer for mainnet: the RPC scan reads every transaction of the wallet.
+  trades: new RpcTradeHistory(),
+}, config);
 console.log(`Keeper ${chain.signer.publicKey} on ${config.rpcUrl}`);
-const keeper = new Keeper(chain, new SampleStore(config.dbPath), new HoldingStore(config.dbPath), new LiveMarket(tokens, config), tokens, volume, config);
-serveApi(tokens, volume, keeper, config.apiPort, config.apiHost);
+serveApi({ tokens, odds, funding, chain, keeper }, config.apiPort, config.apiHost);
 await keeper.run();

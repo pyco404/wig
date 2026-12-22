@@ -13,8 +13,9 @@ class Refused extends Error {
 }
 
 const call = (c: PracticeCall) => ({
-  id: c.id, round: c.round, mint: c.mint, duration: c.duration, roundId: c.roundId, side: c.side, stake: c.stake.toString(), atRisk: c.atRisk.toString(),
-  risk: c.risk, lockTs: c.lockTs, endTs: c.endTs, placedTs: c.placedTs, status: c.status, payout: c.payout.toString(), basis: c.basis,
+  id: c.id, mint: c.mint, side: c.side, entry: c.entry, target: c.target, placedTs: c.placedTs, deadlineTs: c.deadlineTs, stake: c.stake.toString(),
+  atRisk: c.atRisk.toString(), risk: c.risk, multiplier: c.multiplierBps / 10_000, chance: c.chanceBps / 10_000, status: c.status,
+  payout: c.payout.toString(), hitTs: c.hitTs,
 });
 
 type Deps = { store: AccountStore; auth: Auth; service: Pick<AccountService, "place">; notifier: Pick<Notifier, "canEmail" | "pushKey" | "confirmEmail"> };
@@ -66,8 +67,8 @@ export function serveAccounts({ store, auth, service, notifier }: Deps, port: nu
     switch (route) {
       case "GET /me": return reply(200, me(wallet));
       case "POST /practice": {
-        const { side, stake, risk } = readCall(body);
-        const problem = await service.place(wallet, { round: key(body.round).toBase58(), side, stake, risk });
+        const { mint, side, hours, target, stake, risk } = readCall({ ...body, user: wallet });
+        const problem = await service.place(wallet, { mint: mint.toBase58(), side, hours, target, stake, risk });
         return problem ? reply(409, { error: problem }) : reply(200, me(wallet));
       }
       case "POST /push": {

@@ -86,3 +86,10 @@ export async function createdThrough(mint: string, program: string, maxPages = 4
   }
   return null;
 }
+
+/** All of a token there is, in whole tokens. */
+export async function supply(mint: string): Promise<number> {
+  const { value } = await rpc<{ value: { amount: string; decimals: number } }>("getTokenSupply", [mint]);
+  return Number(value.amount) / 10 ** value.decimals;
+}
+
