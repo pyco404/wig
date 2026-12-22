@@ -34,10 +34,12 @@ export function CallPanel({ round, symbol, sheet = false }: { round: Round | nul
   const example = cap && exampleMove(round!.maxMoveBps, side);
   // At the cap, assuming this round settles in the current epoch with nothing else added before then.
   const multiplier = holding?.multiplier ?? 100;
-  const held = holding && holding.low > 0n;
-  const counted = round && held ? winOf(round.weight[side] + (atRisk * BigInt(multiplier)) / 100n, round.atRisk[side] + atRisk, round.atRisk[other(side)], FACTOR_ONE) : 0n;
-  const boostEst = boost && held
-    ? boostPayout({ win: grossAt(FACTOR_ONE), ratioBps: boost.ratioBps, weight: boostWeight(grossAt(FACTOR_ONE), holding.value, multiplier), total: boost.epoch.totalWeight + counted, pot: boost.pot, room: boost.cap, wigPrice: boost.wigPriceRaw, decimals: boost.wigDecimals })
+  const held = !!holding && holding.low > 0n;
+  // A call reserves $WIG worth up to its at-risk out of what other calls leave free, and a win up to what it won.
+  const counts = held && holding.free > 0n;
+  const counted = round && counts ? winOf(round.weight[side] + (atRisk * BigInt(multiplier)) / 100n, round.atRisk[side] + atRisk, round.atRisk[other(side)], FACTOR_ONE) : 0n;
+  const boostEst = boost && counts
+    ? boostPayout({ win: grossAt(FACTOR_ONE), ratioBps: boost.ratioBps, weight: boostWeight(grossAt(FACTOR_ONE), holding.free, multiplier), total: boost.epoch.totalWeight + counted, pot: boost.pot, room: boost.cap, wigPrice: boost.wigPriceRaw, decimals: boost.wigDecimals })
     : 0n;
 
   const open = round?.status === "open" && now < round.lockTs && round.maxMoveBps > 0;
@@ -111,8 +113,8 @@ export function CallPanel({ round, symbol, sheet = false }: { round: Round | nul
             <div><dt>If wrong you keep at least</dt><dd className="whitespace-nowrap">{sol((stake ?? 0n) - atRisk)} SOL</dd></div>
           </dl>
           <FeeNote bps={round?.winFeeBps} />
-          {holding && <p className="text-sm">Your boost: <span className="num text-accent">{held ? times(multiplier) : "none yet"}</span>{!held && <span className="text-muted"> · hold $WIG for 24h</span>}</p>}
-          <p className="text-xs text-muted">Boost is based on what you win, up to the value of the $WIG you&apos;ve held for 24h. Flat price or empty other side = full refund.</p>
+          {holding && <p className="text-sm">Your boost: <span className="num text-accent">{counts ? times(multiplier) : "none"}</span>{!held ? <span className="text-muted"> · hold $WIG for 24h</span> : !counts && <span className="text-muted"> · your $WIG is in use by other calls</span>}</p>}
+          <p className="text-xs text-muted">Boost is based on what you win, up to the value of the $WIG you&apos;ve held for 24h that other calls aren&apos;t using. Flat price or empty other side = full refund.</p>
           <div className={sheet ? "sticky bottom-0 bg-panel py-2" : ""}>
             {publicKey ? (
               <button onClick={submit} disabled={!open || !stake || atRisk === 0n || tooMuch || !holding || send.isPending}

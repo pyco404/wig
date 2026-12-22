@@ -19,7 +19,7 @@ export function Boost() {
     [`Epoch ${boost.epoch.id} closes in`, now ? span(boost.epoch.endTs - now) : "–", "A new epoch starts every 24 hours"],
     ["Won this epoch", `${sol(boost.epoch.totalWin)} SOL`, "By everyone, in rounds settled so far"],
     ["Your boost", publicKey ? (holding ? (holding.low > 0n ? times(holding.multiplier) : "None yet") : "–") : "Not signed in",
-      !holding ? "Sign in to see yours" : holding.low > 0n ? `You hold ${held}% of all $WIG` : "Hold $WIG for 24 hours to get one"],
+      !holding ? "Sign in to see yours" : holding.low > 0n ? `You hold ${held}% of all $WIG. ${sol(holding.used)} of ${sol(holding.value)} SOL of it in use` : "Hold $WIG for 24 hours to get one"],
   ];
   return (
     <section id="boost" aria-labelledby="boost-title" className="scroll-mt-4 space-y-4 pt-4">
@@ -60,6 +60,7 @@ export function Boost() {
         <p className="num rounded-[10px] border border-line bg-bg p-3 text-sm">your boost = your weight ÷ all winners' weight × pot</p>
         <ul className="max-w-[70ch] list-disc space-y-2 pl-5 text-sm text-muted">
           <li>Your weight is the SOL you won, before the 1% fee, times your multiplier. Wins count up to the value of your 24h low.</li>
+          <li>Your $WIG counts once: each open call sets aside up to its at-risk, and each win up to what it won, until its boost is claimed or expires. Losing calls give theirs back when the round ends.</li>
           <li>The more of all $WIG you hold, the higher your multiplier, up to 2x.</li>
           <li>Losing calls and refunds get no boost.</li>
           <li>Your 24h low is checked when you call and again when you claim. The lower value counts.</li>

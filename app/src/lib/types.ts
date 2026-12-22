@@ -32,8 +32,8 @@ export type Position = {
   key: string; round: string; user: string; side: SideName; stake: bigint; atRisk: bigint;
   risk: number; claimed: boolean; payout: bigint; boostEpoch: number | null; boostClaimed: boolean;
   boostPaid: bigint; placedTs: number;
-  /** Raw $WIG that counted, and the boost multiplier in percent, when the call was placed. */
-  wigHeld: bigint; multiplier: number;
+  /** Lamports of $WIG value the call reserves for boost, and the boost multiplier in percent when it was placed. */
+  eligible: bigint; released: boolean; multiplier: number;
 };
 
 export type Epoch = {

@@ -20,10 +20,10 @@ export const metadata: Metadata = {
   description,
   icons: {
     icon: [
-      { url: "/brand/favicon-32.png?v=2", sizes: "32x32", type: "image/png" },
-      { url: "/brand/wig-icon-flat.svg?v=2", type: "image/svg+xml", sizes: "any" },
+      { url: "/brand/favicon-32.png?v=3", sizes: "32x32", type: "image/png" },
+      { url: "/brand/wig-logo.svg?v=3", type: "image/svg+xml", sizes: "any" },
     ],
-    apple: { url: "/brand/apple-touch-icon.png?v=2", sizes: "180x180" },
+    apple: { url: "/brand/apple-touch-icon.png?v=3", sizes: "180x180" },
   },
   openGraph: { title, description, siteName: "wig.fun", type: "website", images: [image] },
   twitter: { card: "summary_large_image", title, description, images: [image] },

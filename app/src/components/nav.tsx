@@ -114,7 +114,7 @@ function Account() {
 /** Drawn 36px tall, with an invisible edge that keeps the tap area at 44px. */
 const COMPACT = "relative min-h-9 px-3.5 text-sm before:absolute before:inset-x-0 before:-inset-y-1";
 
-/** Height comes from `className`. wig-icon-flat.svg is only for the browser favicon. Raise `v` when the file changes. */
+/** Height comes from `className`. The browser tab uses the same logo. Raise `v` here and in layout.tsx when the file changes. */
 const Logo = ({ className }: { className: string }) => (
   // eslint-disable-next-line @next/next/no-img-element -- a small static SVG
   <img src="/brand/wig-logo.svg?v=2" alt="" width={200} height={200} className={`w-auto shrink-0 ${className}`} />

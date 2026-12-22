@@ -29,7 +29,7 @@ function Breakdown({ p, r, net, boost, multiplier }: { p: Position; r: Round; ne
         <div className="col-span-full border-t border-line pt-2">
           <dt className="text-xs text-muted">$WIG boost</dt>
           <dd><span className="num text-accent">{boost > 0n ? <Wig raw={boost} plus compact /> : "–"}</span>{" "}
-            <span className="text-xs text-muted">{p.wigHeld > 0n ? <>Boost based on what you won · <span className="num">{times(multiplier)}</span></> : "You held no $WIG when you called"}</span></dd>
+            <span className="text-xs text-muted">{p.eligible > 0n ? <>Boost based on what you won · <span className="num">{times(multiplier)}</span></> : "No $WIG backed this call"}</span></dd>
         </div>
       )}
     </dl>
@@ -46,14 +46,14 @@ function Row({ p, r, token, epoch }: { p: Position; r?: Round; token?: Token; ep
   const net = profit(p, r);
   const canClaim = !!r && isFinal(r) && !p.claimed && p.stake + (net ?? 0n) > 0n;
   const won = r ? winner(r) === p.side : p.boostEpoch !== null;
-  const boostOpen = won && !p.boostClaimed && p.wigHeld > 0n && !!epoch?.funded && !epoch.expired && now <= epoch.claimDeadline;
-  // The lower of what was held at the call and now, like the program.
-  const held = holding && holding.low < p.wigHeld ? holding.low : p.wigHeld;
-  const multiplier = pool && holding ? Math.min(p.multiplier, multiplierOf(pool.tiers, held, holding.supply)) : p.multiplier;
+  const boostOpen = won && !p.boostClaimed && p.eligible > 0n && !!epoch?.funded && !epoch.expired && now <= epoch.claimDeadline;
+  // What the call reserved, up to what the 24h low is worth now, and the lower multiplier of then and now, like the program.
+  const backed = holding && holding.value < p.eligible ? holding.value : p.eligible;
+  const multiplier = pool && holding ? Math.min(p.multiplier, multiplierOf(pool.tiers, holding.low, holding.supply)) : p.multiplier;
   const room = (pool?.cap ?? 0n) - (epoch ? holding?.received.get(epoch.id) ?? 0n : 0n);
   const gross = r ? winnings(p, r, r.factor).gross : 0n;
   const boost = boostOpen && pool && r
-    ? boostPayout({ win: gross, ratioBps: pool.ratioBps, weight: boostWeight(gross, wigValue(held, pool.wigPriceRaw, pool.wigDecimals), multiplier), total: epoch.totalWeight, pot: epoch.pot, room, wigPrice: pool.wigPriceRaw, decimals: pool.wigDecimals })
+    ? boostPayout({ win: gross, ratioBps: pool.ratioBps, weight: boostWeight(gross, backed, multiplier), total: epoch.totalWeight, pot: epoch.pot, room, wigPrice: pool.wigPriceRaw, decimals: pool.wigDecimals })
     : 0n;
   const status = !r ? "Settled"
     : r.status === "open" ? (now < r.lockTs ? `Locks in ${span(r.lockTs - now)}` : "Locking…")
@@ -85,7 +85,7 @@ function Row({ p, r, token, epoch }: { p: Position; r?: Round; token?: Token; ep
       </p>
       <div className="flex min-w-40 justify-end">
         {canClaim ? (
-          <button onClick={() => send.mutate([ix.claim(publicKey!, key)])} disabled={send.isPending} className="btn bg-accent font-semibold text-bg">
+          <button onClick={() => send.mutate([ix.claim(publicKey!, key, holding?.exists ?? false)])} disabled={send.isPending} className="btn bg-accent font-semibold text-bg">
             {send.isPending ? "Claiming…" : `Claim ${sol(p.stake + net!)} SOL`}
           </button>
         ) : boost > 0n ? (
@@ -94,7 +94,7 @@ function Row({ p, r, token, epoch }: { p: Position; r?: Round; token?: Token; ep
             {send.isPending ? "Claiming…" : <span>Claim&nbsp;<Wig raw={boost} plus compact /></span>}
           </button>
         ) : p.claimed ? (
-          <span className="text-sm text-muted">{boostOpen ? (room > 0n ? "Hold $WIG for 24h to claim boost" : "Boost limit reached") : won && p.wigHeld > 0n && !p.boostClaimed && !epoch?.funded ? "Boost after epoch ends" : "Claimed"}</span>
+          <span className="text-sm text-muted">{boostOpen ? (room > 0n ? "Hold $WIG for 24h to claim boost" : "Boost limit reached") : won && p.eligible > 0n && !p.boostClaimed && !epoch?.funded ? "Boost after epoch ends" : "Claimed"}</span>
         ) : null}
       </div>
       {r && winner(r) && <Breakdown p={p} r={r} net={net!} boost={p.boostPaid || boost} multiplier={multiplier} />}

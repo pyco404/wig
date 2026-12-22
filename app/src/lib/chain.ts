@@ -25,7 +25,7 @@ const toRound = (key: PublicKey, a: RoundAccount): Round => ({
 });
 const toPosition = (key: PublicKey, a: PositionAccount): Position => ({
   key: key.toBase58(), round: a.round.toBase58(), user: a.user.toBase58(), side: variant<SideName>(a.side),
-  stake: big(a.stake), atRisk: big(a.atRisk), wigHeld: big(a.wigHeld), multiplier: a.multiplierPct, risk: a.risk, claimed: a.claimed,
+  stake: big(a.stake), atRisk: big(a.atRisk), eligible: big(a.eligible), released: a.capacityReleased, multiplier: a.multiplierPct, risk: a.risk, claimed: a.claimed,
   payout: big(a.payout), boostEpoch: a.boostEpoch ? n(a.boostEpoch) : null, boostClaimed: a.boostClaimed,
   boostPaid: big(a.boostPaid), placedTs: n(a.placedTs),
 });
@@ -62,7 +62,8 @@ export function usePositions(by: { round: string } | { user: string } | "all" | 
         by === "all" || by === null ? []
         : "round" in by ? [positionFilters.round(new PublicKey(by.round))]
         : [positionFilters.user(new PublicKey(by.user))];
-      return (await program.account.position.all(filters)).map((p) => toPosition(p.publicKey, p.account));
+      // Only current-size accounts: one from an earlier version would fail the whole list.
+      return (await program.account.position.all([...filters, { dataSize: program.account.position.size }])).map((p) => toPosition(p.publicKey, p.account));
     },
     refetchInterval: by === "all" ? 60_000 : 10_000,
   });
@@ -123,6 +124,7 @@ export function useHolding() {
       const { buffer, byteOffset } = mintInfo!.data;
       const supply = new DataView(buffer, byteOffset).getBigUint64(36, true);
       const value = wigValue(low, boost!.wigPriceRaw, boost!.wigDecimals);
+      const used = holding ? big(holding.capacityUsed) : 0n;
       return {
         mint,
         tokenProgram: mintInfo!.owner,
@@ -134,6 +136,9 @@ export function useHolding() {
         low,
         /** Lamports. */
         value,
+        /** Lamports of it reserved by open calls and by wins whose boost is still to come, and what's left. */
+        used,
+        free: value > used ? value - used : 0n,
         /** Raw units of all $WIG there is. */
         supply,
         /** Boost multiplier in percent. */
