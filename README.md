@@ -85,7 +85,7 @@ Keys live in `keys/`, which git ignores. **Back up `program-keypair.json` and `d
    ADMIN_KEYPAIR=../keys/deployer-keypair.json VAULT_SOL=100 pnpm run setup
    ```
 
-5. Seed the odds table from the 30-day download in `keeper/backtest/cache.db` (made by `backtest/fetch.ts`). Without it the keeper quotes nothing. After that the keeper rebuilds the table weekly from its own price samples, and the seeded outcomes age out after 30 days.
+5. Seed the odds table. The keeper does this itself on its first start, from `keeper/backtest/outcomes.csv.gz`: the outcomes measured on the 30-day download. With the download itself in `keeper/backtest/cache.db` (made by `backtest/fetch.ts`), `pnpm seed-odds` measures them again and rewrites that file. After that the keeper rebuilds the table weekly from its own price samples, and the seeded outcomes age out after 30 days.
 
    ```bash
    pnpm seed-odds
@@ -112,6 +112,24 @@ Keys live in `keys/`, which git ignores. **Back up `program-keypair.json` and `d
    pnpm build && pnpm start
    ```
 
+### Hosting for testers
+
+The keeper runs as one always-on container (`keeper/Dockerfile`, configured for Railway by `railway.json`), the app on Vercel.
+
+**Keeper on Railway**
+1. New project → Deploy from GitHub repo → this repository. `railway.json` builds `keeper/Dockerfile` from the repository root and keeps one replica: two keepers would settle the same calls.
+2. Add a volume mounted at `/data`, for the keeper's database. A fresh database seeds its odds table from `keeper/backtest/outcomes.csv.gz`.
+3. Variables: `KEEPER_KEYPAIR` (the JSON array from `keys/keeper-keypair.json`), `KEEPER_API_TOKEN` (a long random string, e.g. `openssl rand -hex 32`), `RPC_URL`, `MAINNET_RPC_URL`, `WIG_PRICE_SOL` and `NEW_TOKENS`/`ESTABLISHED_TOKENS` as in `keeper/.env.example`. `DB_PATH=/data/keeper.db` and `API_HOST=0.0.0.0` are set by the Dockerfile, and the port comes from Railway's `PORT`.
+4. Generate a public domain under Networking. `/health` answers without the token.
+5. Stop any other keeper using the same key.
+
+**App on Vercel**
+1. Import the repository with Root Directory `app` (framework Next.js), keeping "Include files outside the root directory" on: the app builds `program/client`.
+2. Variables: `NEXT_PUBLIC_CLUSTER=devnet`, `NEXT_PUBLIC_RPC_URL`, `KEEPER_API_URL` (the Railway domain, `https://…`), `KEEPER_API_TOKEN` (the same as the keeper's), `NEXT_PUBLIC_PRIVY_APP_ID`, and `ENABLE_EXPERIMENTAL_COREPACK=1` so Vercel uses the pnpm version in `package.json`.
+3. Add the domain, then a CNAME record for it pointing at `cname.vercel-dns.com`. Add the domain to Privy's allowed origins.
+
+Vercel's location headers drive the geo-block. The public RPCs rate-limit shared hosts; a free devnet and mainnet RPC key (Helius, for example) for `RPC_URL`, `MAINNET_RPC_URL` and `NEXT_PUBLIC_RPC_URL` keeps the game responsive with several testers.
+
 ### X, Google and email sign-in
 
 Without a Privy App ID the app offers wallets only. To turn on the rest:
@@ -137,7 +155,7 @@ Stop the keeper, run step 3 again, then `setup`, which only adds what's missing,
 |---|---|---|
 | `RPC_URL` | devnet | Cluster the program is on. Use a private RPC for anything serious. It should support listing token accounts by mint |
 | `RPC_REQUESTS_PER_SECOND` | `4` | Fits the public devnet RPC. Raise it for a private one |
-| `KEEPER_KEYPAIR` | required | Signs quotes and keeper transactions |
+| `KEEPER_KEYPAIR` | required | Signs quotes and keeper transactions. A file, or the file's JSON byte array itself, as hosts keep secrets in variables |
 | `WIG_PRICE_MINT` | empty | Mainnet $WIG mint to price. Takes priority over the next one |
 | `WIG_PRICE_SOL` | `0` | Fixed SOL price per $WIG, for testing |
 | `MAINNET_RPC_URL`, `MAINNET_REQUESTS_PER_SECOND` | public mainnet, `4` | Read-only: launchpads, pools, bonding curves and Pyth |
@@ -158,7 +176,8 @@ Stop the keeper, run step 3 again, then `setup`, which only adds what's missing,
 | `HOLD_WINDOW_SECONDS`, `SNAPSHOT_SECONDS` | `86400`, `3600` | Window for the minimum $WIG balance, and how often balances are read |
 | `MIN_HOLDING_SOL` | `0.05` | 24h minimum a wallet needs before the keeper pays about 0.0014 SOL rent for its holding account |
 | `CONCURRENT_TRANSACTIONS` | `8` | Transactions sent at the same time |
-| `API_HOST`, `API_PORT` | `127.0.0.1`, `8787` | API for the app. It has no login, so keep it private |
+| `API_HOST`, `API_PORT` | `127.0.0.1`, `8787` | API for the app |
+| `KEEPER_API_TOKEN` | empty | Required when `API_HOST` isn't local: every request but `/health` needs `authorization: Bearer <token>`. Give the app the same value |
 | `DB_PATH` | `./keeper.db` | Tokens, price samples and bars, the odds table, every quote and result, $WIG snapshots. Losing it restarts everyone's 24 hours and loses the leaderboard |
 | `JUPITER_API_KEY` | empty | Raises rate limits |
 | `DISTRIBUTION_KEYPAIR` | `../keys/distribution-keypair.json` | Wallet that receives creator fees and collects the surplus share. Read by the distributor and `setup` |
@@ -168,11 +187,12 @@ Stop the keeper, run step 3 again, then `setup`, which only adds what's missing,
 
 `setup` also reads `ADMIN_KEYPAIR`, `WIG_MINT` and `VAULT_SOL`.
 
-**App** (`app/.env.local`): `NEXT_PUBLIC_CLUSTER` (`devnet` or `localnet`), `NEXT_PUBLIC_RPC_URL`, `NEXT_PUBLIC_PRIVY_APP_ID`, `KEEPER_API_URL` (default `http://127.0.0.1:8787`), `MIN_LIQUIDITY_USD` (default `20000`, keep it equal to the keeper's `CALL_MIN_LIQUIDITY_USD`), `GEO_BLOCKED` and the optional `JUPITER_API_KEY`. The app needs the keeper's API for odds and quotes. The `NEXT_PUBLIC_` values are fixed at build time.
+**App** (`app/.env.local`): `NEXT_PUBLIC_CLUSTER` (`devnet` or `localnet`), `NEXT_PUBLIC_RPC_URL`, `NEXT_PUBLIC_PRIVY_APP_ID`, `KEEPER_API_URL` (default `http://127.0.0.1:8787`), `MIN_LIQUIDITY_USD` (default `20000`, keep it equal to the keeper's `CALL_MIN_LIQUIDITY_USD`), `GEO_BLOCKED`, `KEEPER_API_TOKEN` (the keeper's, when it runs elsewhere) and the optional `JUPITER_API_KEY`. The app needs the keeper's API for odds and quotes. The `NEXT_PUBLIC_` values are fixed at build time.
 
 ## How it behaves
 
-- **Categories:** new tokens are up to 30 days old. Established ones are older, with at least $500K of liquidity and $250K of daily volume. Majors are SOL, wBTC, cbBTC and wETH. Stablecoins are left out. A token needs $20K of liquidity, a $100K market cap and a day of price history to be called: the odds were measured on tokens with a day of prices behind each call.
+- **Categories:** new tokens are up to 30 days old. Established ones are older, with at least $500K of liquidity and $250K of daily volume. Majors are SOL, wBTC, cbBTC and wETH. Stablecoins are left out. A token needs $20K of liquidity and a $100K market cap to be called.
+- **Young tokens:** a token with less than a day of price history can be called once it has 2 hours of it. Its odds come from a bucket of other tokens' first days, pooled across market caps, with 10% more edge (25% in all while Up and Down have to share the bucket for lack of data), σ from all of its history up to 6 hours, and one call pays at most 0.25% of the vault, enforced on-chain through the quote. The app labels them "Young token · odds less certain". The keeper knows a token is young when a backfill finds where its pool's history begins. Their quotes and results are logged separately (the `young_quotes`, `young_results` and `young_outcomes` views in `DB_PATH`), and the vault page and `/analytics` show their calibration apart.
 - **A call:** stake S, with 5–100% of it at risk (R). Deadlines are 1, 2, 4, 6, 12 or 24 hours. A **hit** pays (S − R) + R × M; a **miss** pays S − R. There is no fee on wins.
 - **Hit:** the 5-minute TWAP of prices two sources agree on reaches the target, at least 15 minutes after the call and before the deadline. Tokens settle on Jupiter's price, or their bonding curve's, checked against their deepest DexScreener pool; majors on Pyth, checked against Jupiter.
 - **Collapse:** if the price falls more than 90% below the entry and then disappears, Down calls hit and Up calls miss. If prices go missing for more than 10 minutes without a collapse, the call is refunded in full.
@@ -198,4 +218,5 @@ Stop the keeper, run step 3 again, then `setup`, which only adds what's missing,
 - **Trade checks scan RPC history.** The keeper reads a wallet's transactions from the last 24 hours with plain RPC; a wallet with more than 200 of them can't call. `TradeHistory` is an interface so an indexer can replace it.
 - **Snapshots have gaps.** $WIG sold and bought back between two snapshots still counts, and a sale takes up to about 90 minutes to lower what a wallet's $WIG counts for.
 - **Geo-blocking goes by headers** from the host. Without them, as on a plain `pnpm start`, everyone is allowed.
+- **Young-token odds rest on little data:** 18 tokens' first days in the download, about 1,200 outcomes. 12h and 24h deadlines offer nothing on young tokens until the keeper has measured more.
 - **The accounts service isn't in use.** `keeper/src/accounts` (practice calls, notifications, referrals) isn't wired into the app.
