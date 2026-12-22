@@ -1,18 +1,18 @@
 // The external wallet path on devnet: a throwaway Wallet Standard wallet, registered the way Phantom registers.
-// Needs the app on :3000 and a keeper with open rounds. FUNDER lends it a little devnet SOL.
-//   FUNDER=../keys/keeper-keypair.json tsx e2e/devnet-wallet.mts          place a call, writes the wallet to WALLET
-//   WALLET=... tsx e2e/devnet-wallet.mts claim                             once that round is over
+// Needs the app on :3000 and the devnet keeper. FUNDER lends it a little devnet SOL.
+//   FUNDER=../keys/keeper-keypair.json tsx e2e/devnet-wallet.mts          place a 1h call, writes the wallet to WALLET
+//   WALLET=... tsx e2e/devnet-wallet.mts settled                           once the keeper has settled it
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { Connection, Keypair, sendAndConfirmTransaction, SystemProgram, Transaction, VersionedTransaction } from "@solana/web3.js";
-import { getProgram, variant } from "@wig/client";
+import { callFilters, getProgram, variant } from "@wig/client";
 import { chromium } from "playwright-core";
 
 const out = process.env.SHOTS ?? "./e2e/shots";
 mkdirSync(out, { recursive: true });
 const load = (path: string) => Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(path, "utf8"))));
 const file = process.env.WALLET ?? `${out}/devnet-wallet.json`;
-const claiming = process.argv[2] === "claim";
+const claiming = process.argv[2] === "settled";
 const connection = new Connection(process.env.RPC_URL ?? "https://api.devnet.solana.com", { commitment: "confirmed", disableRetryOnRateLimit: true });
 const wallet = existsSync(file) ? load(file) : Keypair.generate();
 writeFileSync(file, JSON.stringify([...wallet.secretKey]), { mode: 0o600 });
@@ -63,7 +63,7 @@ await page.addInitScript(({ address, publicKey }) => {
 async function mine(tries = 5) {
   for (;;) {
     try {
-      return await getProgram(connection).account.position.all([{ memcmp: { offset: 40, bytes: wallet.publicKey.toBase58() } }]);
+      return await getProgram(connection).account.call.all([callFilters.user(wallet.publicKey)]);
     } catch (e) {
       if (--tries === 0) throw e;
       await new Promise((r) => setTimeout(r, 8000));
@@ -77,24 +77,28 @@ try {
   await page.getByRole("button", { name: "Test Wallet" }).click();
   await banner.getByRole("link", { name: /^Your wallet/ }).waitFor({ timeout: 15_000 });
   if (!claiming) {
+    // SOL: a new token may be too young to call.
+    await page.getByRole("group", { name: "Token type" }).getByRole("button", { name: "Majors" }).click();
+    await page.locator("li:visible").getByText("$SOL", { exact: true }).click();
+    await page.getByRole("heading", { level: 1, name: /\$SOL where/ }).waitFor();
     await page.getByRole("button", { name: "1h", exact: true }).click();
+    await page.getByLabel("Target").waitFor({ timeout: 30_000 });
     await page.getByLabel("Stake", { exact: true }).fill("0.02");
     await page.getByText(/^0\.\d+ SOL available/).waitFor({ timeout: 30_000 });
     await page.getByRole("button", { name: /^Call Up on/ }).click({ timeout: 45_000 });
-    await page.getByText("You called").waitFor({ timeout: 45_000 });
+    await page.getByText(/^Call placed at/).waitFor({ timeout: 45_000 });
     await page.screenshot({ path: `${out}/devnet-call.png`, fullPage: true });
-    const [p] = await mine();
-    assert.equal(p.account.stake.toString(), "20000000");
-    const round = await getProgram(connection).account.round.fetch(p.account.round);
-    console.log(`DEVNET CALL PASSED: ${wallet.publicKey}, ${variant(round.status)}, locks ${new Date(round.lockTs.toNumber() * 1000).toISOString()}`);
+    const [c] = await mine();
+    assert.equal(c.account.stake.toString(), "20000000");
+    console.log(`DEVNET CALL PASSED: ${wallet.publicKey}, ends ${new Date(c.account.deadlineTs.toNumber() * 1000).toISOString()}`);
   } else {
+    // The keeper pays out when it settles: the call shows as finished.
     await page.getByRole("navigation").getByRole("link", { name: "My calls" }).click();
-    await page.getByRole("button", { name: /^Claim .* SOL$/ }).click({ timeout: 45_000 });
-    await page.getByRole("listitem").getByText("Claimed", { exact: true }).waitFor({ timeout: 45_000 });
-    await page.screenshot({ path: `${out}/devnet-claim.png`, fullPage: true });
-    const [p] = await mine();
-    assert.equal(p.account.payout.toString(), "20000000");
-    console.log("DEVNET CLAIM PASSED: full refund of a one-sided round");
+    await page.getByRole("button", { name: "Finished" }).click();
+    await page.getByText(/^(Hit|Missed|Refunded|Voided)/).first().waitFor({ timeout: 45_000 });
+    await page.screenshot({ path: `${out}/devnet-settled.png`, fullPage: true });
+    const [c] = await mine();
+    console.log(`DEVNET SETTLED PASSED: ${variant(c.account.status)}, paid ${c.account.payout.toString()} lamports`);
   }
 } catch (e) {
   await page.screenshot({ path: `${out}/devnet-failure.png`, fullPage: true });

@@ -1,4 +1,4 @@
-// Checks the three nav layouts. Needs only the app on :3000, on any cluster with open rounds.
+// Checks the three nav layouts. Needs only the app on :3000, on any cluster with a keeper.
 // Set SERIAL=1 on a rate-limited RPC such as public devnet, and ONLY=phone, tablet or desktop to run part of it.
 import { mkdirSync } from "node:fs";
 import assert from "node:assert/strict";
@@ -7,8 +7,8 @@ import { chromium, type Page } from "playwright-core";
 const out = process.env.SHOTS ?? "./e2e/shots";
 mkdirSync(out, { recursive: true });
 const browser = await chromium.launch({ channel: "chrome" });
-const LABELS = ["Rounds", "My calls", "Leaderboard", "Wallet"];
-const PATHS = ["/", "/calls", "/leaderboard", "/wallet"];
+const LABELS = ["Call", "My calls", "Leaderboard", "Vault", "Wallet"];
+const PATHS = ["/", "/calls", "/leaderboard", "/vault", "/wallet"];
 const box = async (page: Page, selector: string) => (await page.locator(selector).boundingBox())!;
 const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
 
@@ -25,7 +25,7 @@ async function walk(page: Page) {
   const nav = page.getByRole("navigation", { name: "Main" });
   assert.deepEqual(await nav.getByRole("link").evaluateAll((a) => a.map((x) => x.getAttribute("aria-label"))), LABELS);
   for (const [i, label] of LABELS.entries()) {
-    await nav.getByRole("link", { name: label }).click();
+    await nav.getByRole("link", { name: label, exact: true }).click();
     await page.waitForURL((u) => u.pathname === PATHS[i]);
     await page.waitForFunction((l) => [...document.querySelectorAll('nav [aria-current="page"]')]
       .filter((e) => (e as HTMLElement).offsetParent).map((e) => e.getAttribute("aria-label")).join() === l, label);
@@ -51,8 +51,13 @@ async function phone(width: number) {
   await page.screenshot({ path: `${out}/nav-${width}.png` });
   await walk(page);
   // Nothing stays behind the bar at the end of a page.
-  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
-  await page.waitForTimeout(300);
+  // The page grows as its data loads: scroll until its height settles.
+  for (let last = -1, i = 0; i < 20; i++) {
+    const height = await page.evaluate(() => { scrollTo(0, document.body.scrollHeight); return document.body.scrollHeight; });
+    if (height === last) break;
+    last = height;
+    await page.waitForTimeout(500);
+  }
   const end = await page.evaluate(() => Math.max(...[...document.querySelectorAll("main *")].map((e) => e.getBoundingClientRect().bottom)));
   assert(end <= (await box(page, ".mobile-bar")).y, "content ends behind the bar");
   await page.screenshot({ path: `${out}/nav-${width}-wallet.png` });
@@ -115,8 +120,8 @@ async function desktop(width: number) {
   await page.getByRole("link", { name: /^Boost pot .* SOL/ }).waitFor({ timeout: 40_000 });
   const text = await page.locator("aside").evaluate((e) => (e as HTMLElement).innerText.split(/\n+/).filter(Boolean));
   assert.equal((await box(page, "aside img")).height, 44);
-  assert.deepEqual(text.slice(0, 5), ["Search", ...LABELS]);
-  assert.match(text.slice(5).join(" "), /^Boost pot [\d,.]+ SOL Sign in$/);
+  assert.deepEqual(text.slice(0, LABELS.length + 1), ["Search", ...LABELS]);
+  assert.match(text.slice(LABELS.length + 1).join(" "), /^Boost pot [\d,.]+ SOL Sign in$/);
   await page.screenshot({ path: `${out}/nav-${width}.png` });
   await walk(page);
   await page.getByRole("button", { name: "Search tokens" }).click();

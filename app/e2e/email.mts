@@ -35,11 +35,11 @@ try {
   await mintTo(connection, admin, wigMint, its.address, admin, 500n * 1_000_000n);
   await page.getByText("3 SOL", { exact: true }).waitFor({ timeout: 30_000 });
   // Calls sign with the embedded wallet too.
-  await page.getByRole("navigation").getByRole("link", { name: "Rounds" }).click();
+  await page.getByRole("navigation").getByRole("link", { name: "Call", exact: true }).click();
   await page.getByRole("button", { name: /Fartcoin/ }).first().click();
   await page.getByRole("button", { name: "4h", exact: true }).click();
   await page.getByRole("button", { name: /^Call Up on/ }).click({ timeout: 20_000 });
-  await page.getByText("You called").waitFor({ timeout: 20_000 });
+  await page.getByText(/^Call placed at/).waitFor({ timeout: 30_000 });
 
   await page.getByRole("complementary").getByRole("link", { name: /^Your wallet/ }).click();
   await page.getByRole("button", { name: "Withdraw", exact: true }).click();
