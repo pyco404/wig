@@ -4,9 +4,9 @@ import { decodeQuote, MULTIPLIER_ONE, PRICE_SCALE } from "@wig/client";
 import { describe, expect, it } from "vitest";
 import { practicePayout } from "../src/accounts/service";
 import { PriceHistory } from "../src/history";
-import { buildTable, DEADLINES, type Outcome, outcomesFrom, pumpCost, quote, RULES, type Table, zOf, zRange } from "../src/odds";
+import { buildTable, DEADLINES, type Outcome, type Tier, outcomesFrom, pumpCost, quote, RULES, type Table, youngOutcomesFrom, zOf, zRange } from "../src/odds";
 import { OddsStore } from "../src/odds-store";
-import { type Market, oddsFor, payoutRoom, priceCall, pumpLimit, type Room, signQuote, targetAt, targetRange } from "../src/quotes";
+import { callRoom, type Market, oddsFor, payoutRoom, priceCall, pumpLimit, type Room, signQuote, targetAt, targetRange } from "../src/quotes";
 import { changedMints, FundingFlags, screen } from "../src/screen";
 import { collapseTime, DEFAULT_RULES, judge, longestGap } from "../src/settle";
 import { SampleStore } from "../src/twap";
@@ -220,19 +220,65 @@ describe("price history", () => {
     expect([...h.bars("m", end + 2400, 12).prices].filter(Number.isFinite)).toEqual([1, 1, 2, 2, 2, 2, 2, 2, 2, 2]);
   });
 
-  it("knows the oldest price and when a backfill has finished", async () => {
+  it("records when a token's history starts, if the backfill finds its start", async () => {
     const samples = new SampleStore(":memory:");
-    samples.add("m", 5000, 1);
-    let done!: () => void;
-    const h = new PriceHistory(":memory:", samples, () => new Promise((r) => { done = () => r([{ ts: 4200, price: 1 }]); }));
-    expect(h.oldest("m")).toBe(5000);
-    expect(h.oldest("other")).toBeNull();
-    const job = h.ensure("m", 6000, 1);
-    expect(h.backfilled("m")).toBe(false);
-    done();
-    await job;
-    expect(h.backfilled("m")).toBe(true);
-    expect(h.oldest("m")).toBe(4200);
+    const now = 100 * 3600;
+    // Asked for 25 hours, the first price comes 5 hours ago: the pool started then.
+    const young = new PriceHistory(":memory:", samples, async () => [{ ts: now - 5 * 3600, price: 1 }, { ts: now - 3600, price: 2 }]);
+    await young.ensure("m", now, 25);
+    expect(young.born("m")).toBe(now - 5 * 3600);
+    expect(young.bornSince(now - 6 * 3600)).toEqual([{ mint: "m", ts: now - 5 * 3600 }]);
+    // Prices from the start of the window just mean the token is older.
+    const old = new PriceHistory(":memory:", samples, async () => [{ ts: now - 25 * 3600 + 300, price: 1 }]);
+    await old.ensure("m", now, 25);
+    expect(old.born("m")).toBeNull();
+  });
+});
+
+describe("young tokens", () => {
+  const young = (n: number): Outcome[] => outcomes("young", n, 10).filter((o) => o.dir === "up").map((o) => ({ ...o, dir: "up" }));
+  it("borrow only from other young tokens, and lend to nobody", () => {
+    const t = buildTable([...outcomes("1M-10M", 300, 20), ...young(400)]);
+    // Young outcomes stay out of the all-tier bucket that mature tiers fall back on.
+    expect(t.points["*|*|4"][0].calls).toBe(600);
+    expect(t.points["young|*|4"][0].calls).toBe(400);
+    // Down on a young token has no outcomes of its own, so it borrows the pooled young bucket, with the thin edge on top.
+    const q = quote(t, "young", "down", 4, 1)!;
+    expect(q.thin).toBe(true);
+    expect(q.edge).toBeCloseTo(RULES.edge + RULES.youngEdge + RULES.thinEdge, 9);
+    expect(quote(buildTable(outcomes("1M-10M")), "young", "up", 4, 1)).toBeNull();
+  });
+  it("pay 10% more edge than the same data on a mature token", () => {
+    const t = buildTable([...outcomes("young", 4000, 20), ...outcomes("1M-10M")]);
+    const y = quote(t, "young", "up", 4, 1)!, m = quote(t, "1M-10M", "up", 4, 1)!;
+    expect(y.chance).toBeCloseTo(m.chance, 9);
+    expect(y.edge).toBeCloseTo(m.edge + RULES.youngEdge, 9);
+    expect(y.multiplier).toBeCloseTo((1 - RULES.edge - RULES.youngEdge) / y.chance, 9);
+  });
+  it("pay at most 0.25% of the vault per call, on-chain as well", () => {
+    const t = buildTable(outcomes("young", 4000, 20));
+    const m: Market = { ...market, tier: "young" };
+    expect(callRoom(m, room)).toBe(250_000_000n);
+    expect(callRoom(market, room)).toBe(10n ** 9n);
+    const q = priceCall(t, m, { user: Keypair.generate().publicKey, mint: Keypair.generate().publicKey, side: "up", hours: 4, target: targetAt(m, "up", 4, 1), stake: 10n ** 8n, risk: 50 }, room, 1000, 45);
+    if ("error" in q) throw new Error(q.error);
+    expect(q.quote.maxPayout).toBe(250_000_000n);
+    const big = priceCall(t, m, { user: Keypair.generate().publicKey, mint: Keypair.generate().publicKey, side: "up", hours: 4, target: targetAt(m, "up", 4, 1), stake: 10n ** 9n, risk: 100 }, room, 1000, 45);
+    expect(big).toEqual({ error: expect.stringMatching(/at most 0\.250 SOL/) });
+    expect(oddsFor(t, m, callRoom(m, room), 1000)).toMatchObject({ young: true, curves: { up: { 4: expect.arrayContaining([expect.objectContaining({ maxPayout: "250000000" })]) } } });
+  });
+  it("measure calls in a token's first day, from 2 hours of history, on the hour", () => {
+    // Born on the hour, wobbling 2% every 5 minutes, for 30 hours.
+    const n = 30 * 12, endTs = 1000 * 3600 + n * 300;
+    const prices = Float64Array.from({ length: n }, (_, i) => 1 + 0.02 * Math.sin(i));
+    const out = youngOutcomesFrom("t", prices, endTs, 0, () => "young");
+    const opens = [...new Set(out.map((o) => o.open))];
+    const born = endTs - (n - 1) * 300;
+    expect(opens.every((o) => o % 3600 === 0 && o - born >= 2 * 3600 && o - born < 24 * 3600)).toBe(true);
+    expect(opens.length).toBe(22);
+    expect(out.every((o) => o.tier === "young")).toBe(true);
+    // Below the market cap filter, nothing.
+    expect(youngOutcomesFrom("t", prices, endTs, 0, () => null)).toEqual([]);
   });
 });
 
@@ -259,6 +305,17 @@ describe("odds store", () => {
     ]);
     expect(s.calibration()).toEqual({ calls: 3, shown: 0.2, hits: 1 });
     expect(s.results("b").map((r) => r.status).sort()).toEqual(["miss", "void"]);
+  });
+  it("keeps young-token quotes and results apart", () => {
+    const s = new OddsStore(":memory:");
+    const q = (nonce: string, tier: Tier) => s.logQuote({ nonce, ts: 0, user: "u", mint: "m", side: "up", entry: 1, target: 2, hours: 1, tier, z: 1, sigma: 0.1, chance: 0.3, multiplier: 2, thin: false, stake: "1", risk: 50, maxPayout: "1" });
+    const r = (nonce: string, status: string) => s.logResult({ call: `c${nonce}`, nonce, user: "u", mint: "m", side: "up", entry: 1, target: 2, placedTs: 0, deadlineTs: 3600,
+      chanceBps: 3000, multiplierBps: 20_000, status, why: "", hitTs: null, settledTs: 10, paid: "0", stake: "1", atRisk: "0", payout: "0" });
+    q("1", "young"); q("2", "1M-10M"); q("3", "young");
+    r("1", "hit"); r("2", "miss"); r("3", "miss");
+    expect(s.calibration()).toEqual({ calls: 1, shown: 0.3, hits: 0 });
+    expect(s.calibration(true)).toEqual({ calls: 2, shown: 0.3, hits: 1 });
+    expect(s.analytics(0)).toMatchObject([{ young: 0, calls: 1 }, { young: 1, calls: 2, hits: 1 }]);
   });
 });
 

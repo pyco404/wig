@@ -17,6 +17,8 @@ import { deepestPool } from "../src/market";
 import { TokenStore, toPublic, type TokenRow } from "../src/tokens";
 import { readCall } from "../src/api";
 import { OddsStore } from "../src/odds-store";
+import { PriceHistory } from "../src/history";
+import type { Outcome } from "../src/odds";
 import { PublicKey } from "@solana/web3.js";
 import { split } from "../src/distributor";
 import { checkQuote } from "../src/swap";
@@ -378,6 +380,52 @@ describe("calls", () => {
     const { requests } = await run((ts) => (ts < 2000 ? 1 : ts < 2100 ? 0.4 : 1), { until: 2500 });
     expect(requests.filter((ts) => ts >= 1100 && ts < 1900).length).toBe(80);
     expect(requests.filter((ts) => ts >= 2010 && ts < 2100 && ts % 10 === 5).length).toBe(9);
+  });
+});
+
+describe("pricing young tokens", () => {
+  const mint = PublicKey.unique().toBase58();
+  const HOUR = 3600, now = 1000 * HOUR;
+
+  /** A keeper whose only token was born `age` seconds ago, wobbling 3% every 5 minutes, with a young-token odds table. */
+  async function keeperFor(age: number) {
+    const samples = new SampleStore(":memory:");
+    const bars = (from: number, to: number) => {
+      const out = [];
+      for (let ts = Math.max(from, now - age) + 300 - ((Math.max(from, now - age)) % 300); ts <= to; ts += 300) out.push({ ts, price: 1 + 0.03 * Math.sin(ts / 300) });
+      return out;
+    };
+    const history = new PriceHistory(":memory:", samples, async (_m, from, to) => bars(from, to));
+    const odds = new OddsStore(":memory:");
+    const fake: (Outcome & { open: number })[] = [];
+    for (const hours of [1, 2, 4, 6, 12, 24]) for (const dir of ["up", "down"] as const) for (let i = 0; i < 2000; i++)
+      fake.push({ tier: "young", dir, hours, token: `t${i % 10}`, reach: (i % 100) / 25, open: i * 3600 });
+    odds.addOutcomes(fake, "backfill");
+    odds.rebuild(0, now);
+    const token = { mint, category: "new", launchpad: "pumpfun", via: "program", quoteMint: null, quoteSymbol: null, curve: null, liquidityUsd: 1e6, listed: true };
+    const params = { maxPayoutBps: 100, maxTokenOpenBps: 500, maxTotalOpenBps: 3000, maxTokenDailyBps: 300, maxMultiplierBps: 150_000, paused: false };
+    const keeper = new Keeper({
+      chain: { vault: async () => ({ house: { params, openLiability: new anchor.BN(0) }, capital: 100n * 10n ** 9n }), exposures: async () => [null] } as never,
+      samples, history, odds, tokens: new TokenStore(":memory:"), holdings: null as never, holders: null as never, funding: null as never, trades: null as never,
+      supply: async () => 1e9, clock: () => now,
+      market: { majors: [], check: async () => ({ ok: true, token }), prices: async () => ({ solUsd: 100, agreed: new Map([[mint, 1]]), rejected: [] }) } as never,
+    }, { callMinLiquidityUsd: 20_000, minMarketCapUsd: 100_000 } as never);
+    // The first ask starts the backfill, which finds where the token's history begins. Prices aren't cached; odds are.
+    await keeper.price({ mint: new PublicKey(mint), side: "up", hours: 1, target: 1.01 });
+    await new Promise((r) => setTimeout(r, 20));
+    return keeper;
+  }
+
+  it("waits for 2 hours of price history", async () => {
+    expect(await (await keeperFor(HOUR)).odds(mint)).toEqual({ error: "It has 55 minutes of price history. Calls open once it has 2 hours of it." });
+  });
+  it("then quotes from the young-token bucket, capped at 0.25% of the vault", async () => {
+    const odds = await (await keeperFor(5 * HOUR)).odds(mint);
+    if ("error" in odds) throw new Error(odds.error);
+    expect(odds).toMatchObject({ tier: "young", young: true });
+    const points = Object.values(odds.curves.up).flat();
+    expect(points.length).toBeGreaterThan(0);
+    expect(points.every((p) => BigInt(p.maxPayout) <= 250_000_000n)).toBe(true);
   });
 });
 

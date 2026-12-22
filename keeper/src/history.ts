@@ -5,6 +5,8 @@ import type { SampleStore } from "./twap";
 export const BAR = 300;
 /** A bar with no sample keeps the last price for at most this long, as a token with no trades has the same price. */
 const FILL = 6 * BAR;
+/** A backfill whose first price comes at least this long after where it was asked to start has found the token's start. */
+const BORN_SLACK = 3600;
 
 /** Prices on a 5-minute grid ending at `end`, oldest first. NaN where unknown. */
 export type Bars = { end: number; prices: Float64Array };
@@ -18,7 +20,8 @@ export class PriceHistory {
   private tried = new Map<string, number>();
   constructor(path: string, private samples: SampleStore, private backfill: Backfill | null) {
     this.db = new DatabaseSync(path);
-    this.db.exec(`PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS bars (mint TEXT, ts INTEGER, price REAL, PRIMARY KEY (mint, ts))`);
+    this.db.exec(`PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS bars (mint TEXT, ts INTEGER, price REAL, PRIMARY KEY (mint, ts));
+      CREATE TABLE IF NOT EXISTS born (mint TEXT PRIMARY KEY, ts INTEGER NOT NULL)`);
   }
 
   /** `count` bars ending at the last full bar before `now`. */
@@ -59,23 +62,23 @@ export class PriceHistory {
       .then((rows) => {
         const put = this.db.prepare("INSERT OR IGNORE INTO bars VALUES (?, ?, ?)");
         for (const r of rows) if (r.price > 0) put.run(mint, r.ts, r.price);
+        // History that starts well inside what was asked for starts where the token's pool did.
+        const first = Math.min(...rows.filter((r) => r.price > 0).map((r) => r.ts));
+        if (first > now - hours * 3600 + BORN_SLACK) this.db.prepare("INSERT OR IGNORE INTO born VALUES (?, ?)").run(mint, first);
       })
       .finally(() => this.filling.delete(mint));
     this.filling.set(mint, job);
     return job;
   }
 
-  /** Whether a backfill of the token has been tried and finished. */
-  backfilled(mint: string): boolean {
-    return this.tried.has(mint) && !this.filling.has(mint);
+  /** When the token's price history begins, if a backfill has seen it begin: its first bar's time. */
+  born(mint: string): number | null {
+    return (this.db.prepare("SELECT ts FROM born WHERE mint = ?").get(mint) as { ts: number } | undefined)?.ts ?? null;
   }
 
-  /** The time of the oldest price known for the token, from bars or samples. */
-  oldest(mint: string): number | null {
-    const bar = this.db.prepare("SELECT MIN(ts) AS ts FROM bars WHERE mint = ?").get(mint) as { ts: number | null };
-    const sample = this.samples.first(mint);
-    const all = [bar.ts, sample].filter((t): t is number => t !== null);
-    return all.length ? Math.min(...all) : null;
+  /** Tokens whose price history began after `since`. */
+  bornSince(since: number): { mint: string; ts: number }[] {
+    return this.db.prepare("SELECT mint, ts FROM born WHERE ts > ?").all(since) as { mint: string; ts: number }[];
   }
 
   prune(before: number) {

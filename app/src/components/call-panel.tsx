@@ -122,6 +122,7 @@ export function CallPanel({ mint, symbol, pick, onPick, sheet = false }: {
       </div>
       {point && result && (
         <div aria-live="polite" className="space-y-2 rounded-[10px] border border-line bg-bg p-3.5 text-sm">
+          {odds.data?.young && <p className="inline-flex rounded-full border border-line px-2.5 py-0.5 text-xs text-muted">Young token · odds less certain</p>}
           <p className="num flex flex-wrap gap-x-2 text-base">
             <span>Chance <span className="text-ink">{Math.round(point.chance * 100)}%</span></span><span aria-hidden className="text-muted">·</span>
             <span>Win <span className="text-accent">{point.multiplier.toFixed(2)}×</span></span>
@@ -133,6 +134,7 @@ export function CallPanel({ mint, symbol, pick, onPick, sheet = false }: {
       <p className="text-xs text-muted">
         Hits when the 5-minute average price reaches the target, from 15 minutes after you call until the deadline. Paid automatically.
         If the token collapses, Down wins. If price data goes missing, you get your stake back.
+        {odds.data?.young && " This token has less than a day of price history, so its odds come from other young tokens, with more edge, and one win pays at most 0.25% of the vault."}
       </p>
       {holding && <p className="text-sm">Your boost: <span className="num text-accent">{holding.free > 0n ? times(holding.multiplier) : "none"}</span>
         {holding.low === 0n ? <span className="text-muted"> · hold $WIG for 24h</span> : holding.free === 0n && <span className="text-muted"> · your $WIG is in use by other calls</span>}</p>}

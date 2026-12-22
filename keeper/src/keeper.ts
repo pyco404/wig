@@ -1,5 +1,5 @@
 import { ComputeBudgetProgram, PublicKey } from "@solana/web3.js";
-import { DAY, HOUR, type Outcome, PRICE_SCALE, pda, quoteInstruction, WIG_PRICE_SCALE } from "@wig/client";
+import { DAY, type Outcome, PRICE_SCALE, pda, quoteInstruction, WIG_PRICE_SCALE } from "@wig/client";
 import type { CallRow, Chain } from "./chain";
 import type { config as Config } from "./config";
 import type { PriceHistory } from "./history";
@@ -7,9 +7,9 @@ import { changes, type HoldingStore, minimums } from "./holdings";
 import { isLiquid, trackedSet } from "./listing";
 import type { Check, Market } from "./market";
 import { supply as mainnetSupply } from "./mainnet";
-import { outcomesFrom, tierOf, type Tier } from "./odds";
+import { outcomesFrom, RULES, tierOf, type Tier, youngOutcomesFrom } from "./odds";
 import type { OddsStore } from "./odds-store";
-import { type CallRequest, measure, type Market as Priced, oddsFor, type Odds, payoutRoom, priceCall, type Refusal, type Room, signQuote } from "./quotes";
+import { type CallRequest, callRoom, measure, measureYoung, type Market as Priced, oddsFor, type Odds, priceCall, type Refusal, type Room, signQuote } from "./quotes";
 import { type FundingFlags, type Holders, screen, type TradeHistory } from "./screen";
 import { judge, type Rules, type Verdict } from "./settle";
 import type { TokenStore } from "./tokens";
@@ -81,7 +81,7 @@ export class Keeper {
       if ("error" in m) return m;
       const table = this.s.odds.table();
       if (!table) return { error: "Odds aren't ready yet." };
-      return oddsFor(table, m, payoutRoom(room), now);
+      return oddsFor(table, m, callRoom(m, room), now);
     }, 10_000);
   }
 
@@ -194,19 +194,26 @@ export class Keeper {
       if (fdv < this.cfg.minMarketCapUsd) return { error: `It's worth $${Math.round(fdv).toLocaleString("en-US")}. Calls need tokens worth at least $${this.cfg.minMarketCapUsd.toLocaleString("en-US")}.` };
       tier = tierOf(fdv);
     }
+    const quoteReserveSol = liquidityUsd === null || !this.solUsd ? null : liquidityUsd / 2 / this.solUsd;
+    // Tokens with less than a day of price history are priced from the pooled young-token bucket, after 2 hours.
+    const born = major ? null : this.s.history.born(mint);
+    if (born !== null && now - born < RULES.youngMaxBars * 300) {
+      if (now - born < RULES.youngMinBars * 300)
+        return { error: `It has ${Math.floor((now - born) / 60)} minutes of price history. Calls open once it has 2 hours of it.` };
+      this.s.history.ensure(mint, now, 25).catch((e) => log(`FAILED backfill ${short(mint)}: ${message(e)}`));
+      const moves = measureYoung(this.s.history, mint, born, now);
+      if ("error" in moves) return moves;
+      return { mint, tier: "young", major, entry, ...moves, quoteReserveSol };
+    }
     const coverage = this.s.history.coverage(mint, now, major ? 865 : 288);
     if (coverage < 0.9) {
       // Fetched in the background: the caller tries again in a minute.
       this.s.history.ensure(mint, now, major ? 75 : 25).catch((e) => log(`FAILED backfill ${short(mint)}: ${message(e)}`));
-      // The odds were measured on tokens with a day of prices behind each call, so younger ones wait.
-      const oldest = this.s.history.oldest(mint);
-      if (this.s.history.backfilled(mint) && oldest !== null && now - oldest < 22 * HOUR)
-        return { error: `It has ${Math.max(1, Math.floor((now - oldest) / HOUR))}h of price history. Calls open once it has a day of it.` };
       return { error: "Loading this token's price history. Try again in a minute." };
     }
     const moves = measure(this.s.history, mint, major, entry, now);
     if ("error" in moves) return moves;
-    return { mint, tier, major, entry, ...moves, quoteReserveSol: liquidityUsd === null || !this.solUsd ? null : liquidityUsd / 2 / this.solUsd };
+    return { mint, tier, major, entry, ...moves, quoteReserveSol };
   }
 
   private async room(mint: PublicKey): Promise<Room> {
@@ -406,6 +413,18 @@ export class Keeper {
       const supply = major ? 0 : await this.supplyOf(mint).catch(() => 0);
       if (!major && !supply) continue;
       const out = outcomesFrom(mint, prices, end, (p) => (major ? "majors" : p * supply >= this.cfg.minMarketCapUsd ? tierOf(p * supply) : null));
+      this.s.odds.addOutcomes(out, "keeper");
+      added += out.length;
+    }
+    // Tokens seen from their start: their first day, pooled as young.
+    for (const { mint, ts } of this.s.history.bornSince(now - 11 * DAY)) {
+      const supply = await this.supplyOf(mint).catch(() => 0);
+      if (!supply) continue;
+      const count = Math.ceil((now - ts) / 300) + 1;
+      const { end, prices } = this.s.history.bars(mint, now, count);
+      const first = prices.findIndex(Number.isFinite);
+      if (first < 0) continue;
+      const out = youngOutcomesFrom(mint, prices, end, first, (p) => (p * supply >= this.cfg.minMarketCapUsd ? "young" : null));
       this.s.odds.addOutcomes(out, "keeper");
       added += out.length;
     }

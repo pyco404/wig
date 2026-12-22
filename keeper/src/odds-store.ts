@@ -28,6 +28,13 @@ export class OddsStore {
       CREATE TABLE IF NOT EXISTS call_results (call TEXT PRIMARY KEY, nonce TEXT, user TEXT, mint TEXT, side TEXT, entry REAL, target REAL,
         placed_ts INTEGER, deadline_ts INTEGER, chance_bps INTEGER, multiplier_bps INTEGER, status TEXT, why TEXT, hit_ts INTEGER,
         settled_ts INTEGER, paid TEXT, stake TEXT, at_risk TEXT, payout TEXT)`);
+    // The tier each result was quoted at, so young-token calls can be told apart.
+    const columns = (this.db.prepare("PRAGMA table_info(call_results)").all() as { name: string }[]).map((c) => c.name);
+    if (!columns.includes("tier")) this.db.exec("ALTER TABLE call_results ADD COLUMN tier TEXT");
+    // Young-token quotes and results on their own, for the next backtest.
+    this.db.exec(`CREATE VIEW IF NOT EXISTS young_quotes AS SELECT * FROM quote_log WHERE tier = 'young';
+      CREATE VIEW IF NOT EXISTS young_results AS SELECT * FROM call_results WHERE tier = 'young';
+      CREATE VIEW IF NOT EXISTS young_outcomes AS SELECT * FROM odds_outcomes WHERE tier = 'young'`);
   }
 
   /** Adds outcomes. An outcome already there is kept: the keeper's own measure of an hour replaces nothing. */
@@ -64,9 +71,10 @@ export class OddsStore {
   }
 
   logResult(r: ResultLog) {
-    this.db.prepare("INSERT OR REPLACE INTO call_results VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+    this.db.prepare(`INSERT OR REPLACE INTO call_results VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+      (SELECT tier FROM quote_log WHERE nonce = ?))`).run(
       r.call, r.nonce, r.user, r.mint, r.side, r.entry, r.target, r.placedTs, r.deadlineTs, r.chanceBps, r.multiplierBps, r.status, r.why, r.hitTs,
-      r.settledTs, r.paid, r.stake, r.atRisk, r.payout,
+      r.settledTs, r.paid, r.stake, r.atRisk, r.payout, r.nonce,
     );
   }
 
@@ -91,18 +99,18 @@ export class OddsStore {
       .all(since, limit) as { user: string; calls: number; hits: number; profit: number; staked: number }[];
   }
 
-  /** Calls settled since `since`, by deadline: how many, SOL staked and paid, and shown chance against hits. */
+  /** Calls settled since `since`, by deadline, with young tokens apart: how many, SOL staked and paid, and shown chance against hits. */
   analytics(since: number) {
-    return this.db.prepare(`SELECT (deadline_ts - placed_ts) / 3600 AS hours, count(*) AS calls, sum(status = 'hit') AS hits,
-        sum(status IN ('refunded', 'void')) AS refunded, sum(CAST(stake AS INTEGER)) / 1e9 AS staked, sum(CAST(paid AS INTEGER)) / 1e9 AS paid,
-        avg(CASE WHEN status IN ('hit', 'miss') THEN chance_bps END) / 1e4 AS shown
-      FROM call_results WHERE settled_ts >= ? GROUP BY hours ORDER BY hours`).all(since);
+    return this.db.prepare(`SELECT coalesce(tier = 'young', 0) AS young, (deadline_ts - placed_ts) / 3600 AS hours, count(*) AS calls,
+        sum(status = 'hit') AS hits, sum(status IN ('refunded', 'void')) AS refunded, sum(CAST(stake AS INTEGER)) / 1e9 AS staked,
+        sum(CAST(paid AS INTEGER)) / 1e9 AS paid, avg(CASE WHEN status IN ('hit', 'miss') THEN chance_bps END) / 1e4 AS shown
+      FROM call_results WHERE settled_ts >= ? GROUP BY young, hours ORDER BY young, hours`).all(since);
   }
 
-  /** Shown chance against what happened, for calls that hit or missed. */
-  calibration(): { calls: number; shown: number; hits: number } {
+  /** Shown chance against what happened, for calls that hit or missed: young tokens, or all the others. */
+  calibration(young = false): { calls: number; shown: number; hits: number } {
     const r = this.db.prepare(`SELECT count(*) AS calls, coalesce(avg(chance_bps) / 1e4, 0) AS shown, coalesce(sum(status = 'hit'), 0) AS hits
-      FROM call_results WHERE status IN ('hit', 'miss')`).get() as { calls: number; shown: number; hits: number };
+      FROM call_results WHERE status IN ('hit', 'miss') AND coalesce(tier = 'young', 0) = ?`).get(young ? 1 : 0) as { calls: number; shown: number; hits: number };
     return r;
   }
 }

@@ -31,7 +31,10 @@ export default function VaultPage() {
           <section aria-labelledby="odds" className="panel space-y-2 p-4 text-sm">
             <h2 id="odds" className="text-lg font-bold">Are the odds fair?</h2>
             <p className="text-muted">The chance shown on each call comes from how often similar calls hit in the past, less a 10% edge. Over settled calls:</p>
-            <p className="num">Chance shown {pctText(v.shownChance)} · actually hit {pctText(v.hitRate)} · {v.calls.toLocaleString("en-US")} calls</p>
+            <p className="num">Chance shown {pctText(v.shownChance)} · actually hit {pctText(v.hitRate)} · {v.calibrated.toLocaleString("en-US")} calls</p>
+            {v.young.calls > 0 && (
+              <p className="num">Young tokens: chance shown {pctText(v.young.shownChance)} · actually hit {pctText(v.young.hitRate)} · {v.young.calls.toLocaleString("en-US")} calls</p>
+            )}
           </section>
           <section aria-labelledby="limits" className="panel p-4 text-sm">
             <h2 id="limits" className="text-lg font-bold">Limits</h2>
@@ -40,6 +43,7 @@ export default function VaultPage() {
               <li>Open calls on one token can pay at most {v.limits.maxTokenOpenPct}% of the vault, and one token at most {v.limits.maxTokenDailyPct}% a day.</li>
               <li>All open calls together can pay at most {v.limits.maxTotalOpenPct}% of the vault.</li>
               <li>A call pays at most a quarter of what it would cost to push the price to its target.</li>
+              <li>On a token with less than a day of price history, one call pays at most {v.limits.youngPayoutPct}% of the vault, with 10% more edge.</li>
             </ul>
             <p className="num mt-3 text-xs text-muted">Deposited {solText(v.deposited)} · withdrawn {solText(v.withdrawn)} · sent to boost {solText(v.swept)}</p>
           </section>

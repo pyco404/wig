@@ -3,7 +3,7 @@ import { createPrivateKey, randomBytes, sign } from "node:crypto";
 import { PublicKey, type Keypair } from "@solana/web3.js";
 import { encodeQuote, MULTIPLIER_ONE, PRICE_SCALE, type Quote, type SideName } from "@wig/client";
 import { type PriceHistory, returns } from "./history";
-import { DEADLINES, type Dir, moves, pumpCost, quote, RULES, sigmaOf, type Table, type Tier, tierOf, zOf, zRange } from "./odds";
+import { DEADLINES, type Dir, moves, pumpCost, quote, RULES, sigmaOf, type Table, type Tier, zOf, zRange, youngSigma } from "./odds";
 
 /** What the vault can still take on, in lamports. Mirrors the limits place_call checks. */
 export type Room = {
@@ -23,6 +23,14 @@ export function payoutRoom(r: Room): bigint {
     share(r.capital, p.maxTokenDailyBps) - r.paidToday - r.tokenOpen,
     share(r.capital, p.maxTotalOpenBps) - r.open,
   ].map(max0).reduce((a, b) => (a < b ? a : b));
+}
+
+/** The most one more call on this market can pay out: young tokens are held to a smaller share of the vault. */
+export function callRoom(m: Pick<Market, "tier">, r: Room): bigint {
+  const room = payoutRoom(r);
+  if (m.tier !== "young") return room;
+  const young = share(r.capital, RULES.youngPayoutBps);
+  return young < room ? young : room;
 }
 
 /** The payout cap from what moving the price to the target would cost: a quarter of it. Majors: none. */
@@ -58,6 +66,16 @@ export function measure(history: PriceHistory, mint: string, major: boolean, ent
   return { sigma, drift: Math.log(entry / then) };
 }
 
+/** Hourly σ for a token whose history began at `born`, less than a day ago, from every bar since. */
+export function measureYoung(history: PriceHistory, mint: string, born: number, now: number): { sigma: number; drift: number } | Refusal {
+  const count = Math.floor((now - born) / 300);
+  const { prices } = history.bars(mint, now, count);
+  if (prices.filter(Number.isFinite).length < count * 0.9) return { error: "Loading this token's price history. Try again in a minute." };
+  const sigma = youngSigma(prices.map((p) => (Number.isFinite(p) ? p : 0)));
+  if (sigma === null) return { error: "This token's price barely moves, so there's nothing to call." };
+  return { sigma, drift: 0 };
+}
+
 const way = (d: Dir) => (d === "up" ? 1 : -1);
 
 /** The target price `z` σ√T away net of trend: the inverse of zOf. */
@@ -82,6 +100,8 @@ export function targetRange(table: Table, m: Market, dir: Dir, hours: number): [
 export type CurvePoint = { target: number; chance: number; multiplier: number; maxPayout: string };
 export type Odds = {
   mint: string; tier: Tier; entry: number; sigma: number; at: number;
+  /** Less than a day of price history: odds from the pooled young-token bucket, which are less certain. */
+  young: boolean;
   /** For each side and deadline in hours: the slider's points, closest target first. Empty when nothing can be offered. */
   curves: Record<SideName, Record<number, CurvePoint[]>>;
 };
@@ -104,7 +124,7 @@ export function oddsFor(table: Table, m: Market, room: bigint, now: number, step
       }
     }
   }
-  return { mint: m.mint, tier: m.tier, entry: m.entry, sigma: m.sigma, at: now, curves };
+  return { mint: m.mint, tier: m.tier, entry: m.entry, sigma: m.sigma, at: now, young: m.tier === "young", curves };
 }
 
 export type CallRequest = { user: PublicKey; mint: PublicKey; side: SideName; hours: number; target: number; stake: bigint; risk: number };
@@ -129,13 +149,15 @@ export function priceCall(table: Table, m: Market, r: CallRequest, room: Room, n
   const atRisk = (r.stake * BigInt(r.risk)) / 100n;
   const payout = (atRisk * BigInt(multiplierBps)) / BigInt(MULTIPLIER_ONE);
   const pump = pumpLimit(m.quoteReserveSol, m.entry, r.target);
-  const most = payoutRoom(room);
+  const most = callRoom(m, room);
   if (payout > most) return { error: `The vault can pay at most ${(Number(most) / 1e9).toFixed(3)} SOL on this call right now. Lower your stake or risk.` };
   if (payout > pump) return { error: `This token's pool is thin, so a win here can pay at most ${(Number(pump) / 1e9).toFixed(3)} SOL. Lower your stake or risk.` };
   const toChain = (usd: number) => BigInt(Math.round(usd * PRICE_SCALE));
   const quoteMsg: Quote = {
     user: r.user, mint: r.mint, side: r.side, entryPrice: toChain(m.entry), targetPrice: toChain(r.target), duration: r.hours * 3600,
-    stake: r.stake, risk: r.risk, multiplierBps, chanceBps: Math.round(q.chance * 10_000), maxPayout: pump, expiresTs: now + ttl,
+    stake: r.stake, risk: r.risk, multiplierBps, chanceBps: Math.round(q.chance * 10_000),
+    // The program holds the call to `maxPayout`, so the young-token cap is enforced on-chain too.
+    maxPayout: m.tier === "young" && most < pump ? most : pump, expiresTs: now + ttl,
     nonce: randomBytes(8).readBigUInt64LE() >> 1n,
   };
   if (quoteMsg.entryPrice === 0n || quoteMsg.targetPrice === 0n || quoteMsg.targetPrice === quoteMsg.entryPrice) return { error: "This token's price is too small to call." };

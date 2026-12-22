@@ -34,11 +34,22 @@ export type Epoch = {
 
 /** One point of the target slider, from the keeper's odds. `maxPayout`: lamports. */
 export type CurvePoint = { target: number; chance: number; multiplier: number; maxPayout: string };
-export type Odds = { mint: string; tier: string; entry: number; sigma: number; at: number; curves: Record<SideName, Record<number, CurvePoint[]>> };
+export type Odds = {
+  mint: string; tier: string; entry: number; sigma: number; at: number;
+  /** Under a day of price history: odds from other young tokens, less certain. */
+  young: boolean;
+  curves: Record<SideName, Record<number, CurvePoint[]>>;
+};
 
 export type Vault = {
   balance: number; capital: number; openLiability: number; openStake: number; calls: number; hits: number; kept: number; paid: number;
   profit: number; edge: number | null; swept: number; deposited: number; withdrawn: number; shownChance: number | null; hitRate: number | null;
-  limits: { maxPayoutPct: number; maxTokenOpenPct: number; maxTotalOpenPct: number; maxTokenDailyPct: number; maxMultiplier: number; paused: boolean };
+  /** Calls the shown chance is checked over; young tokens are counted apart. */
+  calibrated: number;
+  young: { calls: number; shownChance: number | null; hitRate: number | null };
+  limits: {
+    maxPayoutPct: number; maxTokenOpenPct: number; maxTotalOpenPct: number; maxTokenDailyPct: number; maxMultiplier: number; paused: boolean;
+    youngPayoutPct: number;
+  };
 };
 export type Leader = { user: string; calls: number; hits: number; profit: number; staked: number };

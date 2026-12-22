@@ -3,7 +3,8 @@
 // of 5-minute returns. The table is rebuilt weekly from settled outcomes.
 
 export const DEADLINES = [1, 2, 4, 6, 12, 24] as const;
-export const TIERS = ["100k-1M", "1M-10M", "10M-100M", "100M+", "majors"] as const;
+/** "young" pools every token with less than a day of price history, whatever its market cap. */
+export const TIERS = ["100k-1M", "1M-10M", "10M-100M", "100M+", "majors", "young"] as const;
 export type Tier = (typeof TIERS)[number];
 export type Dir = "up" | "down";
 
@@ -32,6 +33,12 @@ export const RULES = {
   majorsUpEdge: 0,
   /** σ is measured over this many 5-minute returns. */
   sigmaBars: 72,
+  /** Tokens with less than a day of price history are quoted from 2 hours of it, with this much more edge. */
+  youngEdge: 0.1,
+  youngMinBars: 24,
+  youngMaxBars: 288,
+  /** ... and one call on them pays at most this share of the vault, in basis points. */
+  youngPayoutBps: 25,
 };
 
 /** The distances, in σ√T, at which the table stores a hit rate. Chances in between are interpolated. */
@@ -70,8 +77,9 @@ export type Outcome = { tier: Tier; dir: Dir; hours: number; token: string; reac
 type Point = { calls: number; hits: number; tokens: number };
 export type Table = { built: number; points: Record<string, Point[]> };
 
-/** The buckets a point can come from, finest first. */
-const keys = (tier: Tier, dir: Dir, hours: number) => [`${tier}|${dir}|${hours}`, `${tier}|*|${hours}`, `*|*|${hours}`];
+/** The buckets a point can come from, finest first. Young tokens only borrow from each other, and lend to nobody. */
+const keys = (tier: Tier, dir: Dir, hours: number) =>
+  tier === "young" ? [`young|${dir}|${hours}`, `young|*|${hours}`] : [`${tier}|${dir}|${hours}`, `${tier}|*|${hours}`, `*|*|${hours}`];
 
 export function buildTable(outcomes: Iterable<Outcome>, built = Date.now()): Table {
   const groups = new Map<string, { reach: number[]; tokens: string[] }>();
@@ -130,7 +138,7 @@ export function quote(table: Table, tier: Tier, dir: Dir, hours: number, z: numb
   const range = zRange(table, tier, dir, hours, sigma);
   if (!range || !(z >= range[0] && z <= range[1])) return null;
   const c = chanceOn(curve(table, tier, dir, hours), z)!;
-  const edge = RULES.edge + (c.thin ? RULES.thinEdge : 0) + (tier === "majors" && dir === "up" ? RULES.majorsUpEdge : 0);
+  const edge = RULES.edge + (c.thin ? RULES.thinEdge : 0) + (tier === "majors" && dir === "up" ? RULES.majorsUpEdge : 0) + (tier === "young" ? RULES.youngEdge : 0);
   return { chance: c.chance, multiplier: Math.min((1 - edge) / c.chance, RULES.maxMultiplier), edge, thin: c.thin };
 }
 
@@ -186,23 +194,61 @@ export function outcomesFrom(token: string, prices: Float64Array, endTs: number,
     const sigma = sigmaOf(returns);
     if (!(sigma >= RULES.minSigma) || !moves(prices.subarray(t - 287, t + 1))) continue;
     const drift = major ? Math.log(p0 / prices[t - back]) : 0;
-    const open = endTs - (n - 1 - t) * 300;
-    for (const hours of DEADLINES) {
-      const last = t + hours * BARS_PER_HOUR;
-      if (last >= n || !known(t, last)) continue;
-      const scale = sigma * Math.sqrt(hours);
-      let up = -Infinity, down = -Infinity;
-      // Hits count from 15 minutes after the call.
-      for (let i = t + 3; i <= last; i++) {
-        const x = Math.log(prices[i] / p0) / scale;
-        up = Math.max(up, x);
-        down = Math.max(down, -x);
-      }
-      for (const dir of ["up", "down"] as Dir[]) {
-        const lean = ((dir === "up" ? 1 : -1) * RULES.driftWeight * drift * hours) / RULES.driftHours / scale;
-        out.push({ tier, dir, hours, token, reach: (dir === "up" ? up : down) - lean, open });
-      }
+    reachFrom(out, token, tier, prices, t, sigma, drift, endTs - (n - 1 - t) * 300);
+  }
+  return out;
+}
+
+/** The outcomes of calls on one bar: for each deadline with known prices all the way, how far the price went each way. */
+function reachFrom(out: (Outcome & { open: number })[], token: string, tier: Tier, prices: Float64Array, t: number, sigma: number, drift: number, open: number) {
+  const p0 = prices[t];
+  for (const hours of DEADLINES) {
+    const last = t + hours * BARS_PER_HOUR;
+    if (last >= prices.length) continue;
+    let known = true;
+    for (let i = t; i <= last && known; i++) known = prices[i] > 0;
+    if (!known) continue;
+    const scale = sigma * Math.sqrt(hours);
+    let up = -Infinity, down = -Infinity;
+    // Hits count from 15 minutes after the call.
+    for (let i = t + 3; i <= last; i++) {
+      const x = Math.log(prices[i] / p0) / scale;
+      up = Math.max(up, x);
+      down = Math.max(down, -x);
     }
+    for (const dir of ["up", "down"] as Dir[]) {
+      const lean = ((dir === "up" ? 1 : -1) * RULES.driftWeight * drift * hours) / RULES.driftHours / scale;
+      out.push({ tier, dir, hours, token, reach: (dir === "up" ? up : down) - lean, open });
+    }
+  }
+}
+
+/** Hourly σ and whether it moves enough, for a young token: from every bar it has, up to the usual 6 hours. */
+export function youngSigma(since: Float64Array): number | null {
+  const bars = since.length;
+  if (bars < RULES.youngMinBars + 1) return null;
+  const returns: number[] = [];
+  for (let i = Math.max(1, bars - RULES.sigmaBars); i < bars; i++) if (since[i] > 0 && since[i - 1] > 0) returns.push(Math.log(since[i] / since[i - 1]));
+  if (returns.length < Math.min(RULES.sigmaBars, bars - 1) * 0.8) return null;
+  const sigma = sigmaOf(returns);
+  return sigma >= RULES.minSigma && moves(since.filter((p) => p > 0)) ? sigma : null;
+}
+
+/**
+ * What hourly calls on a token in its first day would have done, from its 5-minute bars (oldest first). `born` is the
+ * index of its first bar. Calls open from 2 hours of history until it has a day, on the hour, and are pooled as "young".
+ */
+export function youngOutcomesFrom(token: string, prices: Float64Array, endTs: number, born: number, tierAt: (price: number) => Tier | null): (Outcome & { open: number })[] {
+  const out: (Outcome & { open: number })[] = [];
+  const n = prices.length;
+  for (let t = born + RULES.youngMinBars; t < Math.min(n, born + RULES.youngMaxBars); t++) {
+    const open = endTs - (n - 1 - t) * 300;
+    if (open % 3600 !== 0 || !(prices[t] > 0) || !tierAt(prices[t])) continue;
+    const since = prices.subarray(born, t + 1);
+    if (since.some((p) => !(p > 0))) continue;
+    const sigma = youngSigma(since);
+    if (sigma === null) continue;
+    reachFrom(out, token, "young", prices, t, sigma, 0, open);
   }
   return out;
 }

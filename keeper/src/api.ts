@@ -4,6 +4,7 @@ import { DEADLINE_HOURS, PRICE_SCALE } from "@wig/client";
 import type { Chain } from "./chain";
 import type { Keeper } from "./keeper";
 import type { OddsStore } from "./odds-store";
+import { RULES } from "./odds";
 import type { CallRequest } from "./quotes";
 import type { FundingFlags } from "./screen";
 import { toPublic, type TokenStore } from "./tokens";
@@ -91,18 +92,19 @@ export function serveApi(deps: { tokens: TokenStore; odds: OddsStore; funding: F
       if (route === "GET /vault") {
         const { house, balance, capital } = await chain.vault();
         const kept = sol(house.totalKept), paid = sol(house.totalPaid), hitAtRisk = sol(house.totalHitAtRisk);
-        const c = odds.calibration();
+        const c = odds.calibration(), y = odds.calibration(true);
         return reply(200, {
           balance: sol(balance), capital: sol(capital), openLiability: sol(house.openLiability), openStake: sol(house.openStake),
           calls: house.calls.toNumber(), hits: house.hits.toNumber(), kept, paid,
           // What the vault made, over the at-risk SOL it took on: at-risk kept from misses, less what hits won on top of theirs.
           profit: kept - (paid - hitAtRisk), edge: kept + hitAtRisk > 0 ? (kept - (paid - hitAtRisk)) / (kept + hitAtRisk) : null,
           swept: sol(house.totalSwept), deposited: sol(house.deposited), withdrawn: sol(house.withdrawn),
-          shownChance: c.calls ? c.shown : null, hitRate: c.calls ? c.hits / c.calls : null,
+          shownChance: c.calls ? c.shown : null, hitRate: c.calls ? c.hits / c.calls : null, calibrated: c.calls,
+          young: { calls: y.calls, shownChance: y.calls ? y.shown : null, hitRate: y.calls ? y.hits / y.calls : null },
           limits: {
             maxPayoutPct: house.params.maxPayoutBps / 100, maxTokenOpenPct: house.params.maxTokenOpenBps / 100,
             maxTotalOpenPct: house.params.maxTotalOpenBps / 100, maxTokenDailyPct: house.params.maxTokenDailyBps / 100,
-            maxMultiplier: house.params.maxMultiplierBps / 10_000, paused: house.params.paused,
+            maxMultiplier: house.params.maxMultiplierBps / 10_000, paused: house.params.paused, youngPayoutPct: RULES.youngPayoutBps / 100,
           },
         });
       }

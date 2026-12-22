@@ -71,10 +71,6 @@ export class SampleStore {
       .prepare("SELECT ts, price FROM samples WHERE mint = ? AND ts BETWEEN ? AND ? ORDER BY ts")
       .all(mint, from, to) as Sample[];
   }
-  /** The time of the oldest agreed price for the token. */
-  first(mint: string): number | null {
-    return (this.db.prepare("SELECT MIN(ts) AS ts FROM samples WHERE mint = ?").get(mint) as { ts: number | null }).ts;
-  }
   /** Tokens with agreed prices since `since`. */
   mints(since: number): string[] {
     return (this.db.prepare("SELECT DISTINCT mint FROM samples WHERE ts >= ?").all(since) as { mint: string }[]).map((r) => r.mint);
