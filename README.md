@@ -30,6 +30,8 @@ pnpm test:e2e         # real validator + real keeper: hit, miss, void, a rug bot
 pnpm --filter @wig/keeper prices   # live: what would be listed now, and how well the price sources agree
 ```
 
+`build:devnet` builds the program with the `devnet` feature into `program/target/devnet`: the only difference is that one call may be allowed to pay up to 10% of the vault. Devnet runs this build, with `MAX_PAYOUT_PCT=10` and `MAX_TOKEN_DAILY_PCT=10`.
+
 `test:e2e` uses a build with the `short-rounds` feature (an extra 20s deadline, 45s epochs). It goes to `program/target/short` and must never be deployed.
 
 To click through the app locally:
@@ -73,8 +75,8 @@ Keys live in `keys/`, which git ignores. **Back up `program-keypair.json` and `d
 3. Build and deploy.
 
    ```bash
-   pnpm build:program
-   solana program deploy program/target/deploy/wig.so \
+   pnpm build:program && pnpm build:devnet
+   solana program deploy program/target/devnet/wig.so \
      --program-id keys/program-keypair.json -k keys/deployer-keypair.json -u devnet
    ```
 
@@ -185,7 +187,7 @@ Stop the keeper, run step 3 again, then `setup`, which only adds what's missing,
 | `SWAP_CHUNKS`, `SWAP_LEAD_SECONDS` | `6`, `3600` | Distributor only: how many swaps, starting how long before the epoch ends |
 | `DISTRIBUTION_KEEP_SOL`, `DISTRIBUTION_MIN_SOL` | `0.05`, `0.05` | Distributor only: SOL left for fees, and the least worth swapping |
 
-`setup` also reads `ADMIN_KEYPAIR`, `WIG_MINT` and `VAULT_SOL`.
+`setup` also reads `ADMIN_KEYPAIR`, `WIG_MINT`, `VAULT_SOL` and `MAX_PAYOUT_PCT` (default 1: the most one call may pay, in % of the vault, raising the per-token open limit to match if needed). Above 1% needs the devnet program build, which allows up to 10%; the default build stops at 5%. `MAX_TOKEN_DAILY_PCT` (default 3) is the most one token's calls may pay in a UTC day, paid plus open. Setup and the keeper both refuse more than 1% per call or 3% per token a day on mainnet. Devnet runs with 10 and 10.
 
 **App** (`app/.env.local`): `NEXT_PUBLIC_CLUSTER` (`devnet` or `localnet`), `NEXT_PUBLIC_RPC_URL`, `NEXT_PUBLIC_PRIVY_APP_ID`, `KEEPER_API_URL` (default `http://127.0.0.1:8787`), `MIN_LIQUIDITY_USD` (default `20000`, keep it equal to the keeper's `CALL_MIN_LIQUIDITY_USD`), `GEO_BLOCKED`, `KEEPER_API_TOKEN` (the keeper's, when it runs elsewhere) and the optional `JUPITER_API_KEY`. The app needs the keeper's API for odds and quotes. The `NEXT_PUBLIC_` values are fixed at build time.
 
