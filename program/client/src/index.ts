@@ -1,6 +1,6 @@
 import * as anchor from "@coral-xyz/anchor";
 import { Buffer } from "buffer";
-import { PublicKey, SystemProgram, type AccountInfo, type Connection, type TransactionInstruction } from "@solana/web3.js";
+import { Ed25519Program, PublicKey, SystemProgram, SYSVAR_INSTRUCTIONS_PUBKEY, type AccountInfo, type Connection, type TransactionInstruction } from "@solana/web3.js";
 import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import idl from "./idl.json" with { type: "json" };
 import type { Wig } from "./idl-types";
@@ -11,36 +11,28 @@ export { idl };
 
 export const PROGRAM_ID = new PublicKey(idl.address);
 export const LAMPORTS = 1_000_000_000;
-/** Round prices are USD scaled by 1e12. */
+/** Call prices are USD scaled by 1e12. */
 export const PRICE_SCALE = 1e12;
 /** Config.wigPrice is lamports per whole $WIG scaled by 1e6. */
 export const WIG_PRICE_SCALE = 1e6;
+/** Multipliers are in basis points of 1x. */
+export const MULTIPLIER_ONE = 10_000;
 export const HOUR = 3600;
 export const DAY = 86400;
-export type Category = "new" | "established" | "majors";
-/** The expiries each kind of token gets, in seconds. Same as CAPS in the program, which holds rounds to it. */
-export const EXPIRIES: Record<Category, readonly number[]> = {
-  new: [HOUR / 4, HOUR, 4 * HOUR],
-  established: [HOUR, 4 * HOUR, DAY],
-  majors: [HOUR, 4 * HOUR, DAY, 7 * DAY],
-};
-/** "15m", "4h", "24h", "7d". Any length works, as rounds of a dropped expiry can still be running. */
+/** Deadlines a call can have, in hours. The program holds calls to them. */
+export const DEADLINE_HOURS = [1, 2, 4, 6, 12, 24] as const;
 export const durationLabel = (s: number): string =>
   s > DAY ? `${s / DAY}d` : s >= HOUR ? `${s / HOUR}h` : s >= 60 ? `${s / 60}m` : `${s}s`;
-/** Where a round's cap is in `Config.maxMoveBps`. */
-export const capSlot = (category: Category, duration: number): number =>
-  (Object.keys(EXPIRIES) as Category[]).flatMap((c) => EXPIRIES[c].map((d) => [c, d] as const)).findIndex(([c, d]) => c === category && d === duration);
-/** Default caps, in the order of `capSlot`: the Up move that wins the most, in basis points. */
-export const DEFAULT_CAPS = [2500, 5000, 10_000, 2000, 4000, 10_000, 200, 500, 1000, 2000];
 const BPF_LOADER_UPGRADEABLE = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
 
 export type SideName = "up" | "down";
-export type StatusName = "open" | "locked" | "upWon" | "downWon" | "flat" | "cancelled";
+export type CallStatusName = "open" | "hit" | "miss" | "refunded" | "void";
 export type WigProgram = anchor.Program<Wig>;
-export type RoundAccount = anchor.IdlAccounts<Wig>["round"];
-export type PositionAccount = anchor.IdlAccounts<Wig>["position"];
+export type CallAccount = anchor.IdlAccounts<Wig>["call"];
+export type HouseAccount = anchor.IdlAccounts<Wig>["house"];
+export type HouseParams = HouseAccount["params"];
+export type ExposureAccount = anchor.IdlAccounts<Wig>["exposure"];
 export type ConfigAccount = anchor.IdlAccounts<Wig>["config"];
-export type MarketAccount = anchor.IdlAccounts<Wig>["market"];
 export type EpochAccount = anchor.IdlAccounts<Wig>["boostEpoch"];
 export type HoldingAccount = anchor.IdlAccounts<Wig>["holding"];
 export type BoostClaimAccount = anchor.IdlAccounts<Wig>["boostClaim"];
@@ -55,19 +47,18 @@ const find = (...seeds: (Buffer | Uint8Array)[]) => PublicKey.findProgramAddress
 
 export const pda = {
   config: () => find(Buffer.from("config")),
+  /** The vault: takes the other side of every call. */
+  house: () => find(Buffer.from("house")),
+  exposure: (mint: PublicKey) => find(Buffer.from("exposure"), mint.toBuffer()),
+  call: (user: PublicKey, nonce: bigint | number | anchor.BN) => find(Buffer.from("call"), user.toBuffer(), u64(nonce)),
   boostVault: () => find(Buffer.from("boost_vault")),
   epoch: (id: number | bigint | anchor.BN) => find(Buffer.from("epoch"), u64(id)),
-  market: (mint: PublicKey, duration: number) => find(Buffer.from("market"), mint.toBuffer(), i64(duration)),
-  round: (mint: PublicKey, duration: number, id: number | bigint | anchor.BN) =>
-    find(Buffer.from("round"), mint.toBuffer(), i64(duration), u64(id)),
   /** What a wallet's $WIG counts for: its 24h minimum balance. */
   holding: (user: PublicKey) => find(Buffer.from("holding"), user.toBuffer()),
   /** Token account holding the boost pot. Deposit $WIG here. */
   boostWig: () => find(Buffer.from("boost_wig")),
   boostClaim: (epoch: number | bigint | anchor.BN, user: PublicKey) =>
     find(Buffer.from("boost_claim"), u64(epoch), user.toBuffer()),
-  vault: (round: PublicKey) => find(Buffer.from("vault"), round.toBuffer()),
-  position: (round: PublicKey, user: PublicKey) => find(Buffer.from("position"), round.toBuffer(), user.toBuffer()),
   programData: () => PublicKey.findProgramAddressSync([PROGRAM_ID.toBuffer()], BPF_LOADER_UPGRADEABLE)[0],
 };
 
@@ -126,7 +117,82 @@ class TransactionFailed extends Error {}
 /** Wallets with at least `minBps` of all $WIG get `multiplierPct` / 100 times the boost weight. */
 export type BoostTier = { minBps: number; multiplierPct: number };
 
-type Ref = { key: PublicKey; mint: PublicKey; duration: number };
+/** The keeper's offer for one call. Prices are USD scaled by PRICE_SCALE; amounts are lamports. */
+export type Quote = {
+  user: PublicKey;
+  mint: PublicKey;
+  side: SideName;
+  entryPrice: bigint;
+  targetPrice: bigint;
+  /** Seconds. */
+  duration: number;
+  stake: bigint;
+  risk: number;
+  multiplierBps: number;
+  chanceBps: number;
+  maxPayout: bigint;
+  expiresTs: number;
+  nonce: bigint;
+};
+
+/** Signed quotes start with this. Must match QUOTE_DOMAIN in the program. */
+export const QUOTE_DOMAIN = Buffer.from("wig:quote:v1");
+const QUOTE_SIZE = 124;
+
+/** The bytes the keeper signs: the domain, then the quote in the program's layout. */
+export function encodeQuote(q: Quote): Buffer {
+  const b = Buffer.alloc(QUOTE_SIZE);
+  const v = new DataView(b.buffer, b.byteOffset, b.length);
+  let o = 0;
+  b.set(q.user.toBytes(), o); o += 32;
+  b.set(q.mint.toBytes(), o); o += 32;
+  v.setUint8(o, q.side === "up" ? 0 : 1); o += 1;
+  v.setBigUint64(o, q.entryPrice, true); o += 8;
+  v.setBigUint64(o, q.targetPrice, true); o += 8;
+  v.setUint32(o, q.duration, true); o += 4;
+  v.setBigUint64(o, q.stake, true); o += 8;
+  v.setUint8(o, q.risk); o += 1;
+  v.setUint32(o, q.multiplierBps, true); o += 4;
+  v.setUint16(o, q.chanceBps, true); o += 2;
+  v.setBigUint64(o, q.maxPayout, true); o += 8;
+  v.setBigInt64(o, BigInt(q.expiresTs), true); o += 8;
+  v.setBigUint64(o, q.nonce, true);
+  return Buffer.concat([QUOTE_DOMAIN, b]);
+}
+
+export function decodeQuote(message: Uint8Array): Quote {
+  const domain = message.subarray(0, QUOTE_DOMAIN.length);
+  if (message.length !== QUOTE_DOMAIN.length + QUOTE_SIZE || !Buffer.from(domain).equals(QUOTE_DOMAIN)) throw new Error("Not a quote");
+  const b = message.subarray(QUOTE_DOMAIN.length);
+  const v = new DataView(b.buffer, b.byteOffset, b.length);
+  return {
+    user: new PublicKey(b.subarray(0, 32)),
+    mint: new PublicKey(b.subarray(32, 64)),
+    side: v.getUint8(64) === 0 ? "up" : "down",
+    entryPrice: v.getBigUint64(65, true),
+    targetPrice: v.getBigUint64(73, true),
+    duration: v.getUint32(81, true),
+    stake: v.getBigUint64(85, true),
+    risk: v.getUint8(93),
+    multiplierBps: v.getUint32(94, true),
+    chanceBps: v.getUint16(98, true),
+    maxPayout: v.getBigUint64(100, true),
+    expiresTs: Number(v.getBigInt64(108, true)),
+    nonce: v.getBigUint64(116, true),
+  };
+}
+
+/** The Ed25519 instruction that must come right before `placeCall`: the keeper's signature over the quote. */
+export const quoteInstruction = (keeper: PublicKey, message: Uint8Array, signature: Uint8Array): TransactionInstruction =>
+  Ed25519Program.createInstructionWithPublicKey({ publicKey: keeper.toBytes(), message, signature });
+
+/** How the keeper found a call ended. `hitTs`: when the target was reached. */
+export type Outcome = { hit: { hitTs: number } } | { miss: {} } | { refund: {} } | { void: {} };
+const outcomeArg = (o: Outcome) => ("hit" in o ? { hit: { hitTs: new BN(o.hit.hitTs) } } : o);
+
+/** What settling a call needs to know about it. */
+export type CallRef = { key: PublicKey; user: PublicKey; mint: PublicKey };
+
 const system = SystemProgram.programId;
 const lamports = (v: bigint | number) => new BN(v.toString());
 
@@ -134,6 +200,7 @@ const lamports = (v: bigint | number) => new BN(v.toString());
 export function instructions(program: WigProgram) {
   const m = program.methods;
   const config = pda.config();
+  const house = pda.house();
   const boostVault = pda.boostVault();
   return {
     initConfig: (admin: PublicKey, keeper: PublicKey, wigMint: PublicKey, minRisk = 5, maxRisk = 100) =>
@@ -143,16 +210,44 @@ export function instructions(program: WigProgram) {
       }).instruction(),
     updateConfig: (
       admin: PublicKey,
-      to: { admin?: PublicKey; keeper?: PublicKey; minRisk?: number; maxRisk?: number; maxBoostPerEpoch?: bigint; winFeeBps?: number; distributor?: PublicKey; maxMoveBps?: number[]; boostTiers?: BoostTier[]; maxBoostRatioBps?: number },
+      to: { admin?: PublicKey; keeper?: PublicKey; minRisk?: number; maxRisk?: number; maxBoostPerEpoch?: bigint; distributor?: PublicKey; boostTiers?: BoostTier[]; maxBoostRatioBps?: number },
     ) =>
       m.updateConfig(
         to.admin ?? null, to.keeper ?? null, to.minRisk ?? null, to.maxRisk ?? null,
         to.maxBoostPerEpoch === undefined ? null : lamports(to.maxBoostPerEpoch),
-        to.winFeeBps ?? null, to.distributor ?? null, to.maxMoveBps ?? null, to.boostTiers ?? null, to.maxBoostRatioBps ?? null,
+        to.distributor ?? null, to.boostTiers ?? null, to.maxBoostRatioBps ?? null,
       )
         .accountsStrict({ admin, config }).instruction(),
-    /** After upgrading from a version without move caps or boost tiers. */
-    upgradeConfig: (admin: PublicKey) => m.upgradeConfig().accountsStrict({ admin, config, systemProgram: system }).instruction(),
+    initHouse: (admin: PublicKey) => m.initHouse().accountsStrict({ admin, config, house, systemProgram: system }).instruction(),
+    updateHouse: (admin: PublicKey, params: HouseParams) => m.updateHouse(params).accountsStrict({ admin, config, house }).instruction(),
+    deposit: (signer: PublicKey, amount: bigint) =>
+      m.deposit(lamports(amount)).accountsStrict({ signer, house, systemProgram: system }).instruction(),
+    withdraw: (admin: PublicKey, amount: bigint, destination: PublicKey) =>
+      m.withdraw(lamports(amount)).accountsStrict({ admin, config, house, destination }).instruction(),
+    sweepSurplus: (signer: PublicKey) => m.sweepSurplus().accountsStrict({ signer, house, boostVault }).instruction(),
+    /** Goes right after `quoteInstruction`. `wigMint`: only if the wallet has a holding account; its $WIG then counts for boost. */
+    placeCall: (q: Quote, wigMint: PublicKey | null) =>
+      m.placeCall(lamports(q.nonce)).accountsStrict({
+        user: q.user, config, house, mint: q.mint, exposure: pda.exposure(q.mint), call: pda.call(q.user, q.nonce),
+        holding: wigMint ? pda.holding(q.user) : null, wigMint, instructions: SYSVAR_INSTRUCTIONS_PUBKEY, systemProgram: system,
+      }).instruction(),
+    /** `hasHolding`: needed while the call reserves $WIG. */
+    settleCall: (keeper: PublicKey, c: CallRef, epochId: number | bigint, outcome: Outcome, hasHolding: boolean) =>
+      m.settleCall(outcomeArg(outcome) as never).accountsStrict({
+        keeper, config, house, exposure: pda.exposure(c.mint), call: c.key, user: c.user, boostVault, epoch: pda.epoch(epochId),
+        holding: hasHolding ? pda.holding(c.user) : null,
+      }).instruction(),
+    refundStaleCall: (signer: PublicKey, c: CallRef, hasHolding: boolean) =>
+      m.refundStaleCall().accountsStrict({
+        signer, house, exposure: pda.exposure(c.mint), call: c.key, user: c.user, holding: hasHolding ? pda.holding(c.user) : null,
+      }).instruction(),
+    closeCall: (signer: PublicKey, call: PublicKey, user: PublicKey) =>
+      m.closeCall().accountsStrict({ signer, call, user }).instruction(),
+    /** `epoch`: the one a hit counts in. */
+    releaseCapacity: (signer: PublicKey, call: PublicKey, user: PublicKey, epoch: number | bigint | null) =>
+      m.releaseCapacity().accountsStrict({
+        signer, call, holding: pda.holding(user), epoch: epoch === null ? null : pda.epoch(epoch),
+      }).instruction(),
     initBoost: (admin: PublicKey, wigMint: PublicKey, tokenProgram: PublicKey) =>
       m.initBoost().accountsStrict({
         admin, config, wigMint, boostWig: pda.boostWig(), tokenProgram, systemProgram: system,
@@ -164,49 +259,8 @@ export function instructions(program: WigProgram) {
       }).instruction(),
     closeHolding: (keeper: PublicKey, user: PublicKey) =>
       m.closeHolding().accountsStrict({ keeper, config, holding: pda.holding(user) }).instruction(),
-    /** `epoch`: the one the round counts in, for a winning position. */
-    releaseCapacity: (signer: PublicKey, round: PublicKey, user: PublicKey, epoch: number | null) =>
-      m.releaseCapacity().accountsStrict({
-        signer, position: pda.position(round, user), round, holding: pda.holding(user), epoch: epoch === null ? null : pda.epoch(epoch),
-      }).instruction(),
     setWigPrice: (keeper: PublicKey, price: bigint) =>
       m.setWigPrice(lamports(price)).accountsStrict({ keeper, config }).instruction(),
-    /** `payer` puts up the round's rent and gets it back when the round closes. Both must sign. */
-    createRound: (keeper: PublicKey, mint: PublicKey, category: Category, duration: number, id: number | bigint, payer = keeper) => {
-      const round = pda.round(mint, duration, id);
-      const kind = category === "new" ? { new: {} } : category === "established" ? { established: {} } : { majors: {} };
-      return m.createRound(mint, new BN(duration), kind).accountsStrict({
-        keeper, payer, config, market: pda.market(mint, duration), round, vault: pda.vault(round), systemProgram: system,
-      }).instruction();
-    },
-    /** `wigMint`: only if the wallet has a holding account. Its $WIG then counts for boost. */
-    placeCall: (
-      user: PublicKey, round: PublicKey, side: SideName, stake: bigint, risk: number, wigMint: PublicKey | null,
-    ) =>
-      m.placeCall(side === "up" ? { up: {} } : { down: {} }, lamports(stake), risk).accountsStrict({
-        user, config, round, vault: pda.vault(round), position: pda.position(round, user),
-        holding: wigMint ? pda.holding(user) : null, wigMint, systemProgram: system,
-      }).instruction(),
-    lockRound: (keeper: PublicKey, r: Ref, price: bigint) =>
-      m.lockRound(lamports(price)).accountsStrict({
-        keeper, config, market: pda.market(r.mint, r.duration), round: r.key,
-      }).instruction(),
-    settleRound: (keeper: PublicKey, round: PublicKey, epochId: number | bigint, price: bigint) =>
-      m.settleRound(lamports(price)).accountsStrict({
-        keeper, config, round, boostVault, epoch: pda.epoch(epochId),
-      }).instruction(),
-    cancelRound: (signer: PublicKey, r: Ref) =>
-      m.cancelRound().accountsStrict({ signer, market: pda.market(r.mint, r.duration), round: r.key }).instruction(),
-    /** `hasHolding`: whether the user has a holding account. Needed while the position reserves $WIG. */
-    claim: (user: PublicKey, round: PublicKey, hasHolding: boolean) =>
-      m.claim().accountsStrict({
-        user, round, vault: pda.vault(round), position: pda.position(round, user), boostVault, config,
-        holding: hasHolding ? pda.holding(user) : null,
-      }).instruction(),
-    closeRound: (keeper: PublicKey, round: PublicKey, rentPayer: PublicKey) =>
-      m.closeRound().accountsStrict({ keeper, config, round, vault: pda.vault(round), rentPayer }).instruction(),
-    closePosition: (user: PublicKey, round: PublicKey) =>
-      m.closePosition().accountsStrict({ user, position: pda.position(round, user), round }).instruction(),
     closeEpoch: (keeper: PublicKey, id: number) =>
       m.closeEpoch().accountsStrict({
         keeper, config, boostVault, epoch: pda.epoch(id), nextEpoch: pda.epoch(id + 1), systemProgram: system,
@@ -215,9 +269,9 @@ export function instructions(program: WigProgram) {
       m.fundEpoch().accountsStrict({
         keeper, config, boostVault, epoch: pda.epoch(id), boostWig: pda.boostWig(),
       }).instruction(),
-    claimBoost: (user: PublicKey, round: PublicKey, epochId: number, wigMint: PublicKey, tokenProgram: PublicKey) =>
+    claimBoost: (user: PublicKey, call: PublicKey, epochId: number | bigint, wigMint: PublicKey, tokenProgram: PublicKey) =>
       m.claimBoost().accountsStrict({
-        user, config, position: pda.position(round, user), boostVault, epoch: pda.epoch(epochId),
+        user, config, call, boostVault, epoch: pda.epoch(epochId),
         holding: pda.holding(user), boostClaim: pda.boostClaim(epochId, user), wigMint,
         boostWig: pda.boostWig(), userWig: wigAta(wigMint, user, tokenProgram), tokenProgram, systemProgram: system,
       }).instruction(),
@@ -226,46 +280,11 @@ export function instructions(program: WigProgram) {
       m.sweepBoostSol().accountsStrict({ signer, config, boostVault, destination }).instruction(),
     expireEpoch: (signer: PublicKey, id: number) =>
       m.expireEpoch().accountsStrict({ signer, boostVault, epoch: pda.epoch(id) }).instruction(),
+    /** Closes an account left from rounds. `round`: for a position, its round, which must be closed already. */
+    closeLegacy: (admin: PublicKey, target: PublicKey, destination: PublicKey, round: PublicKey | null = null) =>
+      m.closeLegacy().accountsStrict({ admin, config, target, destination, round }).instruction(),
   } satisfies Record<string, (...args: never[]) => Promise<TransactionInstruction>>;
 }
-
-/** A move factor of 1: the price went as far as the cap, or further. */
-export const FACTOR_ONE = 1_000_000_000_000n;
-
-/** log2(hi / lo) with 48 fractional bits, exactly as the program works it out. */
-function log2(hi: bigint, lo: bigint): bigint {
-  const ratio = (hi << 63n) / lo;
-  const whole = BigInt(ratio.toString(2).length - 64);
-  let y = ratio >> whole;
-  let log = whole << 48n;
-  for (let bit = 47n; bit >= 0n; bit--) {
-    y = (y * y) >> 63n;
-    if (y >> 64n) {
-      y >>= 1n;
-      log |= 1n << bit;
-    }
-  }
-  return log;
-}
-
-/** How far the price went towards the cap, 0 to FACTOR_ONE: min(|ln(end / start)| / ln(1 + cap), 1). Raw round prices. */
-export function moveFactor(start: bigint, end: bigint, maxMoveBps: number): bigint {
-  if (start <= 0n || end <= 0n) return 0n;
-  const [hi, lo] = start > end ? [start, end] : [end, start];
-  const cap = 10_000n + BigInt(maxMoveBps);
-  if (hi * 10_000n >= lo * cap) return FACTOR_ONE;
-  return (log2(hi, lo) * FACTOR_ONE) / log2(cap, 10_000n);
-}
-
-/** What a call that was wrong pays, rounded up. */
-export const lossOf = (atRisk: bigint, factor: bigint): bigint => atRisk - (atRisk * (FACTOR_ONE - factor)) / FACTOR_ONE;
-
-/** Winnings before the fee, for a call that is part of `mySide`. */
-export const winOf = (atRisk: bigint, mySide: bigint, otherSide: bigint, factor: bigint): bigint =>
-  mySide === 0n ? 0n : (atRisk * ((otherSide * factor) / FACTOR_ONE)) / mySide;
-
-/** The part of some winnings that goes to the boost vault, rounded the way the program does. */
-export const winFee = (winnings: bigint, bps: number): bigint => (winnings * BigInt(bps)) / 10_000n;
 
 /** Lamport value of a raw $WIG amount, rounded the way the program does. */
 export const wigValue = (raw: bigint, wigPrice: bigint, decimals: number): bigint =>
@@ -275,21 +294,17 @@ export const wigValue = (raw: bigint, wigPrice: bigint, decimals: number): bigin
 export const multiplierOf = (tiers: BoostTier[], held: bigint, supply: bigint): number =>
   (held > 0n && tiers.findLast((t) => held * 10_000n >= supply * BigInt(t.minBps))?.multiplierPct) || 100;
 
-/** How long after a missed lock or settle anyone can refund a round. */
-export const refundDelay = (duration: number): number => Math.max(HOUR, duration);
-
 export const atRiskOf = (stake: bigint, risk: number): bigint => (stake * BigInt(risk)) / 100n;
+/** What a hit pays on top of the stake that wasn't at risk, rounded the way the program does. */
+export const payoutOf = (atRisk: bigint, multiplierBps: number): bigint => (atRisk * BigInt(multiplierBps)) / BigInt(MULTIPLIER_ONE);
 
-/** Order must match RoundStatus in the program. */
-const STATUS_ORDER: StatusName[] = ["open", "locked", "upWon", "downWon", "flat", "cancelled"];
+/** Order must match CallStatus in the program. */
+const STATUS_ORDER: CallStatusName[] = ["open", "hit", "miss", "refunded", "void"];
 const B58 = anchor.utils.bytes.bs58;
-export const roundFilters = {
-  mint: (mint: PublicKey) => ({ memcmp: { offset: 8, bytes: mint.toBase58() } }),
-  status: (s: StatusName) => ({ memcmp: { offset: 40, bytes: B58.encode(Buffer.from([STATUS_ORDER.indexOf(s)])) } }),
-};
-export const positionFilters = {
-  /** Positions still reserving $WIG. */
-  reserving: () => ({ memcmp: { offset: 72, bytes: B58.encode(Buffer.from([0])) } }),
-  round: (round: PublicKey) => ({ memcmp: { offset: 8, bytes: round.toBase58() } }),
-  user: (user: PublicKey) => ({ memcmp: { offset: 40, bytes: user.toBase58() } }),
+export const callFilters = {
+  user: (user: PublicKey) => ({ memcmp: { offset: 8, bytes: user.toBase58() } }),
+  status: (s: CallStatusName) => ({ memcmp: { offset: 40, bytes: B58.encode(Buffer.from([STATUS_ORDER.indexOf(s)])) } }),
+  /** Calls still reserving $WIG. */
+  reserving: () => ({ memcmp: { offset: 41, bytes: B58.encode(Buffer.from([0])) } }),
+  mint: (mint: PublicKey) => ({ memcmp: { offset: 42, bytes: mint.toBase58() } }),
 };

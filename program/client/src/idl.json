@@ -8,186 +8,6 @@
   },
   "instructions": [
     {
-      "name": "cancel_round",
-      "discriminator": [
-        82,
-        70,
-        134,
-        54,
-        46,
-        96,
-        148,
-        8
-      ],
-      "accounts": [
-        {
-          "name": "signer",
-          "signer": true
-        },
-        {
-          "name": "market",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  109,
-                  97,
-                  114,
-                  107,
-                  101,
-                  116
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "round.mint",
-                "account": "Round"
-              },
-              {
-                "kind": "account",
-                "path": "round.duration",
-                "account": "Round"
-              }
-            ]
-          }
-        },
-        {
-          "name": "round",
-          "writable": true
-        }
-      ],
-      "args": []
-    },
-    {
-      "name": "claim",
-      "discriminator": [
-        62,
-        198,
-        214,
-        193,
-        213,
-        159,
-        108,
-        210
-      ],
-      "accounts": [
-        {
-          "name": "user",
-          "writable": true,
-          "signer": true,
-          "relations": [
-            "position"
-          ]
-        },
-        {
-          "name": "config",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  99,
-                  111,
-                  110,
-                  102,
-                  105,
-                  103
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "name": "round",
-          "writable": true,
-          "relations": [
-            "position"
-          ]
-        },
-        {
-          "name": "vault",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  118,
-                  97,
-                  117,
-                  108,
-                  116
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "round"
-              }
-            ]
-          }
-        },
-        {
-          "name": "position",
-          "writable": true
-        },
-        {
-          "name": "boost_vault",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  98,
-                  111,
-                  111,
-                  115,
-                  116,
-                  95,
-                  118,
-                  97,
-                  117,
-                  108,
-                  116
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "name": "holding",
-          "docs": [
-            "Needed while the position reserves $WIG."
-          ],
-          "writable": true,
-          "optional": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  104,
-                  111,
-                  108,
-                  100,
-                  105,
-                  110,
-                  103
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "user"
-              }
-            ]
-          }
-        }
-      ],
-      "args": []
-    },
-    {
       "name": "claim_boost",
       "discriminator": [
         2,
@@ -205,7 +25,7 @@
           "writable": true,
           "signer": true,
           "relations": [
-            "position"
+            "call"
           ]
         },
         {
@@ -227,7 +47,7 @@
           }
         },
         {
-          "name": "position",
+          "name": "call",
           "writable": true
         },
         {
@@ -372,6 +192,37 @@
         {
           "name": "system_program",
           "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "close_call",
+      "discriminator": [
+        117,
+        97,
+        120,
+        252,
+        217,
+        142,
+        7,
+        207
+      ],
+      "accounts": [
+        {
+          "name": "signer",
+          "signer": true
+        },
+        {
+          "name": "call",
+          "writable": true
+        },
+        {
+          "name": "user",
+          "writable": true,
+          "relations": [
+            "call"
+          ]
         }
       ],
       "args": []
@@ -560,51 +411,20 @@
       "args": []
     },
     {
-      "name": "close_position",
+      "name": "close_legacy",
       "discriminator": [
-        123,
-        134,
-        81,
-        0,
-        49,
-        68,
-        98,
-        98
-      ],
-      "accounts": [
-        {
-          "name": "user",
-          "writable": true,
-          "signer": true,
-          "relations": [
-            "position"
-          ]
-        },
-        {
-          "name": "position",
-          "writable": true
-        },
-        {
-          "name": "round"
-        }
-      ],
-      "args": []
-    },
-    {
-      "name": "close_round",
-      "discriminator": [
-        149,
-        14,
-        81,
-        88,
-        230,
+        119,
+        17,
+        150,
+        2,
         226,
-        234,
-        37
+        13,
+        36,
+        75
       ],
       "accounts": [
         {
-          "name": "keeper",
+          "name": "admin",
           "signer": true,
           "relations": [
             "config"
@@ -629,167 +449,52 @@
           }
         },
         {
-          "name": "round",
+          "name": "target",
           "writable": true
         },
         {
-          "name": "vault",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  118,
-                  97,
-                  117,
-                  108,
-                  116
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "round"
-              }
-            ]
-          }
+          "name": "destination",
+          "writable": true
         },
         {
-          "name": "rent_payer",
-          "writable": true,
-          "relations": [
-            "round"
-          ]
+          "name": "round",
+          "optional": true
         }
       ],
       "args": []
     },
     {
-      "name": "create_round",
+      "name": "deposit",
       "discriminator": [
-        229,
-        218,
-        236,
-        169,
-        231,
-        80,
-        134,
-        112
+        242,
+        35,
+        198,
+        137,
+        82,
+        225,
+        242,
+        182
       ],
       "accounts": [
         {
-          "name": "keeper",
-          "docs": [
-            "Approves the token, and pays for the market account, which is never closed."
-          ],
-          "writable": true,
-          "signer": true,
-          "relations": [
-            "config"
-          ]
-        },
-        {
-          "name": "payer",
-          "docs": [
-            "Pays the round's rent and gets it back when the round closes. The keeper, or the first caller."
-          ],
+          "name": "signer",
           "writable": true,
           "signer": true
         },
         {
-          "name": "config",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  99,
-                  111,
-                  110,
-                  102,
-                  105,
-                  103
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "name": "market",
+          "name": "house",
           "writable": true,
           "pda": {
             "seeds": [
               {
                 "kind": "const",
                 "value": [
-                  109,
-                  97,
-                  114,
-                  107,
-                  101,
-                  116
-                ]
-              },
-              {
-                "kind": "arg",
-                "path": "mint"
-              },
-              {
-                "kind": "arg",
-                "path": "duration"
-              }
-            ]
-          }
-        },
-        {
-          "name": "round",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  114,
+                  104,
                   111,
                   117,
-                  110,
-                  100
+                  115,
+                  101
                 ]
-              },
-              {
-                "kind": "arg",
-                "path": "mint"
-              },
-              {
-                "kind": "arg",
-                "path": "duration"
-              },
-              {
-                "kind": "account",
-                "path": "market.next_round_id",
-                "account": "Market"
-              }
-            ]
-          }
-        },
-        {
-          "name": "vault",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  118,
-                  97,
-                  117,
-                  108,
-                  116
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "round"
               }
             ]
           }
@@ -801,20 +506,8 @@
       ],
       "args": [
         {
-          "name": "mint",
-          "type": "pubkey"
-        },
-        {
-          "name": "duration",
-          "type": "i64"
-        },
-        {
-          "name": "category",
-          "type": {
-            "defined": {
-              "name": "Category"
-            }
-          }
+          "name": "amount",
+          "type": "u64"
         }
       ]
     },
@@ -1198,20 +891,21 @@
       ]
     },
     {
-      "name": "lock_round",
+      "name": "init_house",
       "discriminator": [
-        68,
-        124,
-        43,
-        230,
-        30,
-        44,
-        248,
-        227
+        179,
+        199,
+        91,
+        87,
+        163,
+        192,
+        163,
+        183
       ],
       "accounts": [
         {
-          "name": "keeper",
+          "name": "admin",
+          "writable": true,
           "signer": true,
           "relations": [
             "config"
@@ -1236,45 +930,29 @@
           }
         },
         {
-          "name": "market",
+          "name": "house",
           "writable": true,
           "pda": {
             "seeds": [
               {
                 "kind": "const",
                 "value": [
-                  109,
-                  97,
-                  114,
-                  107,
-                  101,
-                  116
+                  104,
+                  111,
+                  117,
+                  115,
+                  101
                 ]
-              },
-              {
-                "kind": "account",
-                "path": "round.mint",
-                "account": "Round"
-              },
-              {
-                "kind": "account",
-                "path": "round.duration",
-                "account": "Round"
               }
             ]
           }
         },
         {
-          "name": "round",
-          "writable": true
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
         }
       ],
-      "args": [
-        {
-          "name": "start_price",
-          "type": "u64"
-        }
-      ]
+      "args": []
     },
     {
       "name": "place_call",
@@ -1313,56 +991,72 @@
           }
         },
         {
-          "name": "round",
-          "writable": true
-        },
-        {
-          "name": "vault",
+          "name": "house",
           "writable": true,
           "pda": {
             "seeds": [
               {
                 "kind": "const",
                 "value": [
-                  118,
-                  97,
+                  104,
+                  111,
                   117,
-                  108,
-                  116
+                  115,
+                  101
                 ]
-              },
-              {
-                "kind": "account",
-                "path": "round"
               }
             ]
           }
         },
         {
-          "name": "position",
+          "name": "mint"
+        },
+        {
+          "name": "exposure",
           "writable": true,
           "pda": {
             "seeds": [
               {
                 "kind": "const",
                 "value": [
+                  101,
+                  120,
                   112,
                   111,
                   115,
-                  105,
-                  116,
-                  105,
-                  111,
-                  110
+                  117,
+                  114,
+                  101
                 ]
               },
               {
                 "kind": "account",
-                "path": "round"
+                "path": "mint"
+              }
+            ]
+          }
+        },
+        {
+          "name": "call",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  97,
+                  108,
+                  108
+                ]
               },
               {
                 "kind": "account",
                 "path": "user"
+              },
+              {
+                "kind": "arg",
+                "path": "nonce"
               }
             ]
           }
@@ -1403,28 +1097,121 @@
           "optional": true
         },
         {
+          "name": "instructions",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
           "name": "system_program",
           "address": "11111111111111111111111111111111"
         }
       ],
       "args": [
         {
-          "name": "side",
-          "type": {
-            "defined": {
-              "name": "Side"
-            }
+          "name": "nonce",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "refund_stale_call",
+      "discriminator": [
+        165,
+        180,
+        206,
+        255,
+        129,
+        249,
+        142,
+        38
+      ],
+      "accounts": [
+        {
+          "name": "signer",
+          "signer": true
+        },
+        {
+          "name": "house",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  111,
+                  117,
+                  115,
+                  101
+                ]
+              }
+            ]
           }
         },
         {
-          "name": "stake",
-          "type": "u64"
+          "name": "exposure",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  120,
+                  112,
+                  111,
+                  115,
+                  117,
+                  114,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "call.mint",
+                "account": "Call"
+              }
+            ]
+          }
         },
         {
-          "name": "risk",
-          "type": "u8"
+          "name": "call",
+          "writable": true
+        },
+        {
+          "name": "user",
+          "writable": true,
+          "relations": [
+            "call"
+          ]
+        },
+        {
+          "name": "holding",
+          "writable": true,
+          "optional": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  111,
+                  108,
+                  100,
+                  105,
+                  110,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "call.user",
+                "account": "Call"
+              }
+            ]
+          }
         }
-      ]
+      ],
+      "args": []
     },
     {
       "name": "release_capacity",
@@ -1444,11 +1231,8 @@
           "signer": true
         },
         {
-          "name": "position",
+          "name": "call",
           "writable": true
-        },
-        {
-          "name": "round"
         },
         {
           "name": "holding",
@@ -1469,8 +1253,8 @@
               },
               {
                 "kind": "account",
-                "path": "position.user",
-                "account": "Position"
+                "path": "call.user",
+                "account": "Call"
               }
             ]
           }
@@ -1478,9 +1262,28 @@
         {
           "name": "epoch",
           "docs": [
-            "The epoch a winning round counts in. Only needed for winners."
+            "The epoch the call's hit counts in."
           ],
-          "optional": true
+          "optional": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  112,
+                  111,
+                  99,
+                  104
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "epoch.id",
+                "account": "BoostEpoch"
+              }
+            ]
+          }
         }
       ],
       "args": []
@@ -1611,16 +1414,16 @@
       ]
     },
     {
-      "name": "settle_round",
+      "name": "settle_call",
       "discriminator": [
-        40,
-        101,
-        18,
-        1,
-        31,
-        129,
-        52,
-        77
+        58,
+        230,
+        6,
+        58,
+        104,
+        245,
+        154,
+        227
       ],
       "accounts": [
         {
@@ -1649,8 +1452,59 @@
           }
         },
         {
-          "name": "round",
+          "name": "house",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  111,
+                  117,
+                  115,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "exposure",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  120,
+                  112,
+                  111,
+                  115,
+                  117,
+                  114,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "call.mint",
+                "account": "Call"
+              }
+            ]
+          }
+        },
+        {
+          "name": "call",
           "writable": true
+        },
+        {
+          "name": "user",
+          "writable": true,
+          "relations": [
+            "call"
+          ]
         },
         {
           "name": "boost_vault",
@@ -1677,6 +1531,9 @@
         },
         {
           "name": "epoch",
+          "docs": [
+            "The current boost epoch: a hit counts towards it."
+          ],
           "writable": true,
           "pda": {
             "seeds": [
@@ -1697,12 +1554,45 @@
               }
             ]
           }
+        },
+        {
+          "name": "holding",
+          "docs": [
+            "Needed while the call reserves $WIG."
+          ],
+          "writable": true,
+          "optional": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  111,
+                  108,
+                  100,
+                  105,
+                  110,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "call.user",
+                "account": "Call"
+              }
+            ]
+          }
         }
       ],
       "args": [
         {
-          "name": "end_price",
-          "type": "u64"
+          "name": "outcome",
+          "type": {
+            "defined": {
+              "name": "Outcome"
+            }
+          }
         }
       ]
     },
@@ -1771,6 +1661,68 @@
         {
           "name": "destination",
           "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "sweep_surplus",
+      "discriminator": [
+        144,
+        67,
+        197,
+        177,
+        218,
+        200,
+        50,
+        24
+      ],
+      "accounts": [
+        {
+          "name": "signer",
+          "signer": true
+        },
+        {
+          "name": "house",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  111,
+                  117,
+                  115,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "boost_vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  111,
+                  111,
+                  115,
+                  116,
+                  95,
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
         }
       ],
       "args": []
@@ -1847,26 +1799,9 @@
           }
         },
         {
-          "name": "win_fee_bps",
-          "type": {
-            "option": "u16"
-          }
-        },
-        {
           "name": "distributor",
           "type": {
             "option": "pubkey"
-          }
-        },
-        {
-          "name": "max_move_bps",
-          "type": {
-            "option": {
-              "array": [
-                "u16",
-                10
-              ]
-            }
           }
         },
         {
@@ -1893,26 +1828,27 @@
       ]
     },
     {
-      "name": "upgrade_config",
+      "name": "update_house",
       "discriminator": [
-        129,
-        185,
-        25,
-        221,
-        96,
-        63,
-        251,
-        97
+        13,
+        153,
+        166,
+        250,
+        48,
+        39,
+        227,
+        200
       ],
       "accounts": [
         {
           "name": "admin",
-          "writable": true,
-          "signer": true
+          "signer": true,
+          "relations": [
+            "config"
+          ]
         },
         {
           "name": "config",
-          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -1930,11 +1866,102 @@
           }
         },
         {
-          "name": "system_program",
-          "address": "11111111111111111111111111111111"
+          "name": "house",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  111,
+                  117,
+                  115,
+                  101
+                ]
+              }
+            ]
+          }
         }
       ],
-      "args": []
+      "args": [
+        {
+          "name": "params",
+          "type": {
+            "defined": {
+              "name": "HouseParams"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw",
+      "discriminator": [
+        183,
+        18,
+        70,
+        156,
+        148,
+        109,
+        161,
+        34
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "house",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  111,
+                  117,
+                  115,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "destination",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
     }
   ],
   "accounts": [
@@ -1978,6 +2005,19 @@
       ]
     },
     {
+      "name": "Call",
+      "discriminator": [
+        62,
+        231,
+        169,
+        58,
+        154,
+        150,
+        83,
+        196
+      ]
+    },
+    {
       "name": "Config",
       "discriminator": [
         155,
@@ -1988,6 +2028,19 @@
         250,
         204,
         130
+      ]
+    },
+    {
+      "name": "Exposure",
+      "discriminator": [
+        248,
+        75,
+        204,
+        21,
+        92,
+        251,
+        197,
+        147
       ]
     },
     {
@@ -2004,55 +2057,16 @@
       ]
     },
     {
-      "name": "Market",
+      "name": "House",
       "discriminator": [
-        219,
-        190,
-        213,
-        55,
-        0,
-        227,
-        198,
-        154
-      ]
-    },
-    {
-      "name": "Position",
-      "discriminator": [
-        170,
-        188,
-        143,
-        228,
-        122,
-        64,
-        247,
-        208
-      ]
-    },
-    {
-      "name": "Round",
-      "discriminator": [
-        87,
-        127,
-        165,
-        51,
-        73,
-        78,
-        116,
-        174
-      ]
-    },
-    {
-      "name": "RoundVault",
-      "discriminator": [
-        143,
-        169,
-        210,
-        32,
-        221,
-        123,
+        21,
+        145,
+        94,
+        109,
+        254,
         199,
-        119
+        210,
+        151
       ]
     }
   ],
@@ -2084,16 +2098,16 @@
       ]
     },
     {
-      "name": "Claimed",
+      "name": "CallSettled",
       "discriminator": [
-        217,
-        192,
-        123,
-        72,
-        108,
+        240,
+        201,
+        54,
+        197,
+        132,
+        33,
         150,
-        248,
-        33
+        213
       ]
     },
     {
@@ -2110,42 +2124,16 @@
       ]
     },
     {
-      "name": "RoundCreated",
+      "name": "SurplusSwept",
       "discriminator": [
-        16,
-        19,
-        68,
-        117,
-        87,
-        198,
-        7,
-        124
-      ]
-    },
-    {
-      "name": "RoundFinal",
-      "discriminator": [
-        0,
-        13,
-        215,
-        147,
-        149,
-        25,
-        103,
-        5
-      ]
-    },
-    {
-      "name": "RoundLocked",
-      "discriminator": [
-        19,
-        58,
-        91,
-        157,
-        24,
-        76,
-        207,
-        7
+        10,
+        228,
+        130,
+        83,
+        221,
+        240,
+        210,
+        32
       ]
     }
   ],
@@ -2162,158 +2150,193 @@
     },
     {
       "code": 6002,
-      "name": "InvalidDuration",
-      "msg": "This kind of token doesn't get rounds of that length"
-    },
-    {
-      "code": 6003,
       "name": "InvalidRiskLimits",
       "msg": "Risk limits must be 5-100 in steps of 5, min <= max"
     },
     {
-      "code": 6004,
+      "code": 6003,
       "name": "InvalidRisk",
       "msg": "Risk must be within the limits, in steps of 5"
     },
     {
-      "code": 6005,
+      "code": 6004,
       "name": "StakeTooSmall",
       "msg": "Stake is too small to put anything at risk"
     },
     {
-      "code": 6006,
-      "name": "RoundAlreadyOpen",
-      "msg": "A round is already taking calls for this token and expiry"
-    },
-    {
-      "code": 6007,
-      "name": "CallsClosed",
-      "msg": "Calls are closed for this round"
-    },
-    {
-      "code": 6008,
+      "code": 6005,
       "name": "TooEarly",
       "msg": "Too early"
     },
     {
-      "code": 6009,
+      "code": 6006,
       "name": "TooLate",
       "msg": "Too late"
     },
     {
-      "code": 6010,
-      "name": "WrongStatus",
-      "msg": "Round is not in the right status"
-    },
-    {
-      "code": 6011,
-      "name": "OneSided",
-      "msg": "One side has nothing at risk; cancel the round instead"
-    },
-    {
-      "code": 6012,
-      "name": "NotCancellable",
-      "msg": "Round cannot be cancelled"
-    },
-    {
-      "code": 6013,
+      "code": 6007,
       "name": "InvalidPrice",
       "msg": "Price must be greater than zero"
     },
     {
-      "code": 6014,
+      "code": 6008,
       "name": "AlreadyClaimed",
       "msg": "Already claimed"
     },
     {
-      "code": 6015,
-      "name": "ClaimPayoutFirst",
-      "msg": "Claim the round payout first"
-    },
-    {
-      "code": 6016,
+      "code": 6009,
       "name": "NoBoost",
-      "msg": "Position is not eligible for boost"
+      "msg": "Not eligible for boost"
     },
     {
-      "code": 6017,
+      "code": 6010,
       "name": "WrongEpochState",
       "msg": "Epoch is not in the right state"
     },
     {
-      "code": 6018,
+      "code": 6011,
       "name": "BoostExpired",
       "msg": "Boost claim window has ended"
     },
     {
-      "code": 6019,
-      "name": "PayoutsOutstanding",
-      "msg": "Round still owes payouts"
-    },
-    {
-      "code": 6020,
+      "code": 6012,
       "name": "NothingToSweep",
       "msg": "There is no SOL to sweep"
     },
     {
-      "code": 6021,
+      "code": 6013,
       "name": "InsufficientVault",
       "msg": "Vault balance is too low"
     },
     {
-      "code": 6022,
+      "code": 6014,
       "name": "MissingMint",
       "msg": "Pass the $WIG mint along with the holding"
     },
     {
-      "code": 6023,
+      "code": 6015,
       "name": "MissingHolding",
       "msg": "Pass the user's holding account"
     },
     {
-      "code": 6024,
+      "code": 6016,
       "name": "HoldingInUse",
       "msg": "Open calls still use this holding"
     },
     {
-      "code": 6025,
+      "code": 6017,
       "name": "AlreadyReleased",
       "msg": "Boost capacity was already released"
     },
     {
-      "code": 6026,
+      "code": 6018,
       "name": "ReleaseCapacityFirst",
-      "msg": "Release the position's boost capacity first"
+      "msg": "Release the call's boost capacity first"
     },
     {
-      "code": 6027,
+      "code": 6019,
       "name": "BoostPending",
       "msg": "This win's boost can still be claimed"
     },
     {
-      "code": 6028,
+      "code": 6020,
       "name": "BoostCapReached",
       "msg": "You've reached the boost limit for this epoch"
     },
     {
-      "code": 6029,
-      "name": "FeeTooHigh",
-      "msg": "The win fee can be at most 3%"
-    },
-    {
-      "code": 6030,
-      "name": "InvalidCap",
-      "msg": "The move that wins the most must be set and above zero"
-    },
-    {
-      "code": 6031,
+      "code": 6021,
       "name": "InvalidTiers",
       "msg": "Boost tiers must rise from above 0%, with multipliers from 1x to 2x"
     },
     {
-      "code": 6032,
+      "code": 6022,
       "name": "InvalidBoostRatio",
       "msg": "The boost limit per win must be above zero"
+    },
+    {
+      "code": 6023,
+      "name": "MissingQuote",
+      "msg": "Place the call with a quote signed by the keeper, in the instruction just before it"
+    },
+    {
+      "code": 6024,
+      "name": "BadQuote",
+      "msg": "The quote doesn't match this call or wasn't signed by the keeper"
+    },
+    {
+      "code": 6025,
+      "name": "QuoteExpired",
+      "msg": "The quote has expired; get a new one"
+    },
+    {
+      "code": 6026,
+      "name": "InvalidDuration",
+      "msg": "Calls can run for 1, 2, 4, 6, 12 or 24 hours"
+    },
+    {
+      "code": 6027,
+      "name": "InvalidTarget",
+      "msg": "The target must be above the price for Up and below it for Down"
+    },
+    {
+      "code": 6028,
+      "name": "MultiplierTooHigh",
+      "msg": "The multiplier is above the vault's limit"
+    },
+    {
+      "code": 6029,
+      "name": "PayoutTooLarge",
+      "msg": "The vault can't take a call this big right now"
+    },
+    {
+      "code": 6030,
+      "name": "TokenLimit",
+      "msg": "The vault already stands to pay too much on this token"
+    },
+    {
+      "code": 6031,
+      "name": "VaultLimit",
+      "msg": "The vault already stands to pay too much on open calls"
+    },
+    {
+      "code": 6032,
+      "name": "DailyLimit",
+      "msg": "This token's payouts for today have reached their limit"
+    },
+    {
+      "code": 6033,
+      "name": "PumpLimit",
+      "msg": "Too big for this token's pool: it would be cheap to move the price to the target"
+    },
+    {
+      "code": 6034,
+      "name": "Paused",
+      "msg": "Calls are paused"
+    },
+    {
+      "code": 6035,
+      "name": "NotOpen",
+      "msg": "This call isn't open"
+    },
+    {
+      "code": 6036,
+      "name": "StillOpen",
+      "msg": "This call is still open"
+    },
+    {
+      "code": 6037,
+      "name": "InvalidParams",
+      "msg": "The vault limits must be above zero and within their maximums"
+    },
+    {
+      "code": 6038,
+      "name": "WouldUnderfund",
+      "msg": "That would leave the vault unable to cover its open calls"
+    },
+    {
+      "code": 6039,
+      "name": "NotLegacy",
+      "msg": "Not a leftover account from rounds, or it still holds funds"
     }
   ],
   "types": [
@@ -2387,14 +2410,15 @@
           {
             "name": "total_win",
             "docs": [
-              "What every winner in rounds settled this epoch won, before the win fee. Lamports."
+              "What every call that hit this epoch paid. Lamports."
             ],
             "type": "u64"
           },
           {
             "name": "total_weight",
             "docs": [
-              "The same for winners who hold $WIG, times their boost multipliers. The pot is shared by this."
+              "The same for callers who hold $WIG, capped at the value they reserved, times their boost multipliers.",
+              "The pot is shared by this."
             ],
             "type": "u64"
           },
@@ -2462,7 +2486,7 @@
       "name": "BoostVault",
       "docs": [
         "Bookkeeping for the boost pot. The $WIG itself is in the `boost_wig` token account.",
-        "Win fees and rounding dust from rounds land here as SOL."
+        "The vault's surplus share lands here as SOL, for the distribution wallet to swap into $WIG."
       ],
       "type": {
         "kind": "struct",
@@ -2486,16 +2510,37 @@
       }
     },
     {
-      "name": "CallPlaced",
+      "name": "Call",
+      "docs": [
+        "One caller's call. The terms were quoted by the keeper and can't change after it's placed."
+      ],
       "type": {
         "kind": "struct",
         "fields": [
           {
-            "name": "round",
+            "name": "user",
             "type": "pubkey"
           },
           {
-            "name": "user",
+            "name": "status",
+            "docs": [
+              "Kept at fixed offsets so clients can filter on them: 40 and 41."
+            ],
+            "type": {
+              "defined": {
+                "name": "CallStatus"
+              }
+            }
+          },
+          {
+            "name": "capacity_released",
+            "docs": [
+              "True once this call no longer reserves any of the wallet's $WIG."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "mint",
             "type": "pubkey"
           },
           {
@@ -2507,43 +2552,124 @@
             }
           },
           {
+            "name": "nonce",
+            "type": "u64"
+          },
+          {
+            "name": "entry_price",
+            "docs": [
+              "USD scaled by PRICE_SCALE."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "target_price",
+            "type": "u64"
+          },
+          {
+            "name": "placed_ts",
+            "type": "i64"
+          },
+          {
+            "name": "deadline_ts",
+            "type": "i64"
+          },
+          {
+            "name": "settled_ts",
+            "type": "i64"
+          },
+          {
+            "name": "hit_ts",
+            "docs": [
+              "When the target was reached. Zero unless it hit."
+            ],
+            "type": "i64"
+          },
+          {
             "name": "stake",
             "type": "u64"
           },
           {
             "name": "at_risk",
             "type": "u64"
+          },
+          {
+            "name": "risk",
+            "type": "u8"
+          },
+          {
+            "name": "multiplier_bps",
+            "docs": [
+              "10_000 is 1x."
+            ],
+            "type": "u32"
+          },
+          {
+            "name": "chance_bps",
+            "docs": [
+              "The chance shown when quoted, in basis points."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "payout",
+            "docs": [
+              "At-risk × multiplier: what a hit pays on top of the stake that wasn't at risk."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "paid",
+            "docs": [
+              "What the caller received at settlement."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "eligible",
+            "docs": [
+              "Lamports of the wallet's $WIG value this call reserves. Zero means no boost."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "multiplier_pct",
+            "docs": [
+              "Boost multiplier in percent when the call was placed. A later rise doesn't count."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "boost_epoch",
+            "type": {
+              "option": "u64"
+            }
+          },
+          {
+            "name": "boost_claimed",
+            "type": "bool"
+          },
+          {
+            "name": "boost_paid",
+            "docs": [
+              "Raw $WIG."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
           }
         ]
       }
     },
     {
-      "name": "Category",
-      "docs": [
-        "Decides which expiries a token gets and how far its price has to go for the most. The keeper vouches for it."
-      ],
-      "type": {
-        "kind": "enum",
-        "variants": [
-          {
-            "name": "New"
-          },
-          {
-            "name": "Established"
-          },
-          {
-            "name": "Majors"
-          }
-        ]
-      }
-    },
-    {
-      "name": "Claimed",
+      "name": "CallPlaced",
       "type": {
         "kind": "struct",
         "fields": [
           {
-            "name": "round",
+            "name": "call",
             "type": "pubkey"
           },
           {
@@ -2551,12 +2677,95 @@
             "type": "pubkey"
           },
           {
-            "name": "payout",
+            "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "side",
+            "type": {
+              "defined": {
+                "name": "Side"
+              }
+            }
+          },
+          {
+            "name": "entry_price",
             "type": "u64"
           },
           {
-            "name": "win_fee",
+            "name": "target_price",
             "type": "u64"
+          },
+          {
+            "name": "deadline_ts",
+            "type": "i64"
+          },
+          {
+            "name": "stake",
+            "type": "u64"
+          },
+          {
+            "name": "at_risk",
+            "type": "u64"
+          },
+          {
+            "name": "multiplier_bps",
+            "type": "u32"
+          },
+          {
+            "name": "nonce",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "CallSettled",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "call",
+            "type": "pubkey"
+          },
+          {
+            "name": "user",
+            "type": "pubkey"
+          },
+          {
+            "name": "status",
+            "type": {
+              "defined": {
+                "name": "CallStatus"
+              }
+            }
+          },
+          {
+            "name": "paid",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "CallStatus",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Open"
+          },
+          {
+            "name": "Hit"
+          },
+          {
+            "name": "Miss"
+          },
+          {
+            "name": "Refunded"
+          },
+          {
+            "name": "Void"
           }
         ]
       }
@@ -2595,6 +2804,9 @@
           },
           {
             "name": "min_risk",
+            "docs": [
+              "Risk limits for calls, in percent of the stake."
+            ],
             "type": "u8"
           },
           {
@@ -2602,12 +2814,11 @@
             "type": "u8"
           },
           {
-            "name": "price_source",
-            "type": {
-              "defined": {
-                "name": "PriceSource"
-              }
-            }
+            "name": "unused_price_source",
+            "docs": [
+              "Unused since calls replaced rounds. Kept so the account keeps its layout."
+            ],
+            "type": "u8"
           },
           {
             "name": "bump",
@@ -2621,24 +2832,23 @@
             "type": "u64"
           },
           {
-            "name": "win_fee_bps",
+            "name": "unused_win_fee_bps",
             "docs": [
-              "Taken from winnings and paid to the boost vault. Each round keeps the value it opened with."
+              "Unused since calls replaced rounds."
             ],
             "type": "u16"
           },
           {
             "name": "distributor",
             "docs": [
-              "Swaps the boost vault's SOL to $WIG each epoch. May sweep that SOL, and nothing else."
+              "Swaps the boost vault's SOL to $WIG. May sweep that SOL, and nothing else."
             ],
             "type": "pubkey"
           },
           {
-            "name": "max_move_bps",
+            "name": "unused_move_caps",
             "docs": [
-              "The Up move that wins the most, for each kind of token and expiry, in basis points and in the order of `CAPS`.",
-              "Each round keeps the value it opened with."
+              "Unused since calls replaced rounds."
             ],
             "type": {
               "array": [
@@ -2666,7 +2876,7 @@
           {
             "name": "max_boost_ratio_bps",
             "docs": [
-              "Most boost one position can receive: its value when claimed, in basis points of the SOL the position won."
+              "Most boost one call can receive: its value when claimed, in basis points of the call's payout."
             ],
             "type": "u16"
           },
@@ -2697,6 +2907,40 @@
           {
             "name": "pot",
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Exposure",
+      "docs": [
+        "Per token: what the vault stands to pay on it."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "open_liability",
+            "type": "u64"
+          },
+          {
+            "name": "day",
+            "docs": [
+              "UTC day number that `paid_today` is for."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "paid_today",
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
           }
         ]
       }
@@ -2735,410 +2979,214 @@
       }
     },
     {
-      "name": "Market",
+      "name": "House",
       "docs": [
-        "Per (mint, duration) counter. Guarantees only one round takes calls at a time."
+        "The protocol's side of every call. Its SOL is this account's own balance: stakes of open calls, plus the vault's",
+        "capital, plus rent."
       ],
       "type": {
         "kind": "struct",
         "fields": [
           {
-            "name": "mint",
-            "type": "pubkey"
-          },
-          {
-            "name": "duration",
-            "type": "i64"
-          },
-          {
-            "name": "next_round_id",
-            "type": "u64"
-          },
-          {
-            "name": "open_round",
-            "type": {
-              "option": "pubkey"
-            }
-          },
-          {
-            "name": "bump",
-            "type": "u8"
-          }
-        ]
-      }
-    },
-    {
-      "name": "Position",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "round",
-            "type": "pubkey"
-          },
-          {
-            "name": "user",
-            "type": "pubkey"
-          },
-          {
-            "name": "capacity_released",
-            "docs": [
-              "True once this position no longer reserves any of the wallet's $WIG. At a fixed offset for filtering."
-            ],
-            "type": "bool"
-          },
-          {
-            "name": "stake",
-            "type": "u64"
-          },
-          {
-            "name": "at_risk",
-            "type": "u64"
-          },
-          {
-            "name": "eligible",
-            "docs": [
-              "Lamports of the wallet's $WIG value this position reserves. Up to its at-risk while the round runs, and up to",
-              "its gross win once a win is claimed. Zero means no boost."
-            ],
-            "type": "u64"
-          },
-          {
-            "name": "payout",
-            "type": "u64"
-          },
-          {
-            "name": "boost_paid",
-            "docs": [
-              "Raw $WIG."
-            ],
-            "type": "u64"
-          },
-          {
-            "name": "boost_epoch",
-            "docs": [
-              "Set at claim if this position won."
-            ],
-            "type": {
-              "option": "u64"
-            }
-          },
-          {
-            "name": "placed_ts",
-            "type": "i64"
-          },
-          {
-            "name": "side",
-            "type": {
-              "defined": {
-                "name": "Side"
-              }
-            }
-          },
-          {
-            "name": "risk",
-            "type": "u8"
-          },
-          {
-            "name": "claimed",
-            "type": "bool"
-          },
-          {
-            "name": "boost_claimed",
-            "type": "bool"
-          },
-          {
             "name": "bump",
             "type": "u8"
           },
           {
-            "name": "multiplier_pct",
-            "docs": [
-              "Boost multiplier in percent when the call was placed. A later rise doesn't count."
-            ],
-            "type": "u8"
-          },
-          {
-            "name": "win",
-            "docs": [
-              "Lamports won, before the win fee. Set at claim."
-            ],
-            "type": "u64"
-          }
-        ]
-      }
-    },
-    {
-      "name": "PriceSource",
-      "docs": [
-        "Where round prices come from. Add a variant per oracle and handle it in `oracle.rs`."
-      ],
-      "type": {
-        "kind": "enum",
-        "variants": [
-          {
-            "name": "Keeper"
-          }
-        ]
-      }
-    },
-    {
-      "name": "Round",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "mint",
-            "type": "pubkey"
-          },
-          {
-            "name": "status",
-            "docs": [
-              "Kept at a fixed offset so clients can filter on it."
-            ],
+            "name": "params",
             "type": {
               "defined": {
-                "name": "RoundStatus"
+                "name": "HouseParams"
               }
             }
           },
           {
-            "name": "duration",
-            "type": "i64"
-          },
-          {
-            "name": "id",
-            "type": "u64"
-          },
-          {
-            "name": "rent_payer",
-            "type": "pubkey"
-          },
-          {
-            "name": "open_ts",
-            "type": "i64"
-          },
-          {
-            "name": "lock_ts",
-            "type": "i64"
-          },
-          {
-            "name": "end_ts",
-            "type": "i64"
-          },
-          {
-            "name": "settled_ts",
-            "type": "i64"
-          },
-          {
-            "name": "start_price",
+            "name": "open_stake",
             "docs": [
-              "USD scaled by PRICE_SCALE. Zero until posted."
+              "Stakes of open calls. Not the vault's: each is paid back in part or in full."
             ],
             "type": "u64"
           },
           {
-            "name": "end_price",
-            "type": "u64"
-          },
-          {
-            "name": "up_stake",
-            "type": "u64"
-          },
-          {
-            "name": "down_stake",
-            "type": "u64"
-          },
-          {
-            "name": "up_at_risk",
-            "type": "u64"
-          },
-          {
-            "name": "down_at_risk",
-            "type": "u64"
-          },
-          {
-            "name": "up_weight",
+            "name": "open_liability",
             "docs": [
-              "At-risk times boost multiplier, summed over the callers who hold $WIG."
+              "What open calls would pay if they all hit: the sum of at-risk × multiplier."
             ],
             "type": "u64"
           },
           {
-            "name": "down_weight",
-            "type": "u64"
-          },
-          {
-            "name": "up_count",
-            "type": "u32"
-          },
-          {
-            "name": "down_count",
-            "type": "u32"
-          },
-          {
-            "name": "owed",
+            "name": "peaks",
             "docs": [
-              "Lamports of user funds still in the vault."
+              "Highest open liability in each of the last five weeks, by week number modulo 5."
             ],
-            "type": "u64"
-          },
-          {
-            "name": "max_move_bps",
-            "docs": [
-              "From `Config::max_move_bps` when the round opened, so the terms can't change after people have called.",
-              "Zero for rounds from before winnings depended on the move. Those are refunded."
-            ],
-            "type": "u16"
-          },
-          {
-            "name": "reserved",
             "type": {
               "array": [
-                "u8",
-                2
+                "u64",
+                5
               ]
             }
           },
           {
-            "name": "losers_settled",
+            "name": "peak_week",
             "docs": [
-              "At-risk of the losers who have claimed. With `winners_settled`, tells how much of the pot is accounted for."
+              "The week the newest entry in `peaks` belongs to."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "last_sweep_ts",
+            "type": "i64"
+          },
+          {
+            "name": "calls",
+            "docs": [
+              "All-time, over settled calls."
             ],
             "type": "u64"
           },
           {
-            "name": "boost_epoch",
+            "name": "hits",
+            "type": "u64"
+          },
+          {
+            "name": "total_kept",
             "docs": [
-              "Boost epoch this round counted toward, once settled."
+              "At-risk kept from calls that missed."
             ],
-            "type": {
-              "option": "u64"
-            }
+            "type": "u64"
           },
           {
-            "name": "bump",
-            "type": "u8"
-          },
-          {
-            "name": "vault_bump",
-            "type": "u8"
-          },
-          {
-            "name": "win_fee_bps",
+            "name": "total_paid",
             "docs": [
-              "`Config::win_fee_bps` when the round opened."
+              "Payouts to calls that hit, and the at-risk of those calls, which was part of them."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "total_hit_at_risk",
+            "type": "u64"
+          },
+          {
+            "name": "total_swept",
+            "docs": [
+              "Sent to the boost vault as the surplus share."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "deposited",
+            "type": "u64"
+          },
+          {
+            "name": "withdrawn",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "HouseParams",
+      "docs": [
+        "Limits are in basis points of the vault's capital: its balance less rent and the stakes of open calls."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "max_multiplier_bps",
+            "docs": [
+              "10_000 is 1x."
+            ],
+            "type": "u32"
+          },
+          {
+            "name": "max_payout_bps",
+            "type": "u16"
+          },
+          {
+            "name": "max_token_open_bps",
+            "type": "u16"
+          },
+          {
+            "name": "max_total_open_bps",
+            "type": "u16"
+          },
+          {
+            "name": "max_token_daily_bps",
+            "docs": [
+              "Per token per UTC day: what was paid out plus what is still open."
             ],
             "type": "u16"
           },
           {
-            "name": "winners_settled",
+            "name": "min_reserve",
             "docs": [
-              "At-risk of the winners who have claimed. Last, so unsettled rounds from before it existed read as zero."
+              "The reserve target is the larger of this and `reserve_multiple_pct` of the 5-week peak open liability."
             ],
             "type": "u64"
-          }
-        ]
-      }
-    },
-    {
-      "name": "RoundCreated",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "round",
-            "type": "pubkey"
           },
           {
-            "name": "mint",
-            "type": "pubkey"
+            "name": "reserve_multiple_pct",
+            "type": "u16"
           },
           {
-            "name": "duration",
+            "name": "surplus_share_bps",
+            "docs": [
+              "Share of the capital above the reserve target that each sweep sends to the boost vault."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "sweep_interval",
             "type": "i64"
           },
           {
-            "name": "id",
-            "type": "u64"
+            "name": "min_hit_delay",
+            "docs": [
+              "A hit only counts this long after the call was placed."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "settle_grace",
+            "docs": [
+              "If the keeper hasn't settled a call this long after its deadline, the caller can take a full refund."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "paused",
+            "type": "bool"
           }
         ]
       }
     },
     {
-      "name": "RoundFinal",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "round",
-            "type": "pubkey"
-          },
-          {
-            "name": "status",
-            "type": {
-              "defined": {
-                "name": "RoundStatus"
-              }
-            }
-          },
-          {
-            "name": "end_price",
-            "type": "u64"
-          }
-        ]
-      }
-    },
-    {
-      "name": "RoundLocked",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "round",
-            "type": "pubkey"
-          },
-          {
-            "name": "start_price",
-            "type": "u64"
-          }
-        ]
-      }
-    },
-    {
-      "name": "RoundStatus",
+      "name": "Outcome",
+      "docs": [
+        "How the keeper found a call ended."
+      ],
       "type": {
         "kind": "enum",
         "variants": [
           {
-            "name": "Open"
+            "name": "Hit",
+            "fields": [
+              {
+                "name": "hit_ts",
+                "type": "i64"
+              }
+            ]
           },
           {
-            "name": "Locked"
+            "name": "Miss"
           },
           {
-            "name": "UpWon"
+            "name": "Refund"
           },
           {
-            "name": "DownWon"
-          },
-          {
-            "name": "Flat"
-          },
-          {
-            "name": "Cancelled"
+            "name": "Void"
           }
         ]
-      }
-    },
-    {
-      "name": "RoundVault",
-      "docs": [
-        "Holds the stakes of one round."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": []
       }
     },
     {
@@ -3151,6 +3199,22 @@
           },
           {
             "name": "Down"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SurplusSwept",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "reserve_target",
+            "type": "u64"
           }
         ]
       }
@@ -3181,17 +3245,14 @@
       "value": "[98, 111, 111, 115, 116, 95, 119, 105, 103]"
     },
     {
+      "name": "CALL_SEED",
+      "type": "bytes",
+      "value": "[99, 97, 108, 108]"
+    },
+    {
       "name": "CONFIG_SEED",
       "type": "bytes",
       "value": "[99, 111, 110, 102, 105, 103]"
-    },
-    {
-      "name": "DEFAULT_WIN_FEE_BPS",
-      "docs": [
-        "Share of a winner's winnings that goes to the boost vault, in basis points: 1%."
-      ],
-      "type": "u16",
-      "value": "100"
     },
     {
       "name": "EPOCH_SEED",
@@ -3199,14 +3260,19 @@
       "value": "[101, 112, 111, 99, 104]"
     },
     {
+      "name": "EXPOSURE_SEED",
+      "type": "bytes",
+      "value": "[101, 120, 112, 111, 115, 117, 114, 101]"
+    },
+    {
       "name": "HOLDING_SEED",
       "type": "bytes",
       "value": "[104, 111, 108, 100, 105, 110, 103]"
     },
     {
-      "name": "MARKET_SEED",
+      "name": "HOUSE_SEED",
       "type": "bytes",
-      "value": "[109, 97, 114, 107, 101, 116]"
+      "value": "[104, 111, 117, 115, 101]"
     },
     {
       "name": "MAX_MULTIPLIER_PCT",
@@ -3217,27 +3283,28 @@
       "value": "200"
     },
     {
-      "name": "MAX_WIN_FEE_BPS",
+      "name": "MAX_QUOTE_TTL",
       "docs": [
-        "The admin can't set it above 3%."
+        "A quote is good for this long, at most."
       ],
-      "type": "u16",
-      "value": "300"
+      "type": "i64",
+      "value": "60"
     },
     {
-      "name": "POSITION_SEED",
-      "type": "bytes",
-      "value": "[112, 111, 115, 105, 116, 105, 111, 110]"
+      "name": "MULTIPLIER_ONE",
+      "docs": [
+        "Multipliers are in basis points of 1x."
+      ],
+      "type": "u32",
+      "value": "10000"
     },
     {
-      "name": "ROUND_SEED",
+      "name": "QUOTE_DOMAIN",
+      "docs": [
+        "Signed quotes start with this, so a signature over anything else can't pass for one."
+      ],
       "type": "bytes",
-      "value": "[114, 111, 117, 110, 100]"
-    },
-    {
-      "name": "VAULT_SEED",
-      "type": "bytes",
-      "value": "[118, 97, 117, 108, 116]"
+      "value": "[119, 105, 103, 58, 113, 117, 111, 116, 101, 58, 118, 49]"
     },
     {
       "name": "WIG_PRICE_SCALE",

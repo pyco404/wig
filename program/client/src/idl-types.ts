@@ -14,186 +14,6 @@ export type Wig = {
   },
   "instructions": [
     {
-      "name": "cancelRound",
-      "discriminator": [
-        82,
-        70,
-        134,
-        54,
-        46,
-        96,
-        148,
-        8
-      ],
-      "accounts": [
-        {
-          "name": "signer",
-          "signer": true
-        },
-        {
-          "name": "market",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  109,
-                  97,
-                  114,
-                  107,
-                  101,
-                  116
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "round.mint",
-                "account": "round"
-              },
-              {
-                "kind": "account",
-                "path": "round.duration",
-                "account": "round"
-              }
-            ]
-          }
-        },
-        {
-          "name": "round",
-          "writable": true
-        }
-      ],
-      "args": []
-    },
-    {
-      "name": "claim",
-      "discriminator": [
-        62,
-        198,
-        214,
-        193,
-        213,
-        159,
-        108,
-        210
-      ],
-      "accounts": [
-        {
-          "name": "user",
-          "writable": true,
-          "signer": true,
-          "relations": [
-            "position"
-          ]
-        },
-        {
-          "name": "config",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  99,
-                  111,
-                  110,
-                  102,
-                  105,
-                  103
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "name": "round",
-          "writable": true,
-          "relations": [
-            "position"
-          ]
-        },
-        {
-          "name": "vault",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  118,
-                  97,
-                  117,
-                  108,
-                  116
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "round"
-              }
-            ]
-          }
-        },
-        {
-          "name": "position",
-          "writable": true
-        },
-        {
-          "name": "boostVault",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  98,
-                  111,
-                  111,
-                  115,
-                  116,
-                  95,
-                  118,
-                  97,
-                  117,
-                  108,
-                  116
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "name": "holding",
-          "docs": [
-            "Needed while the position reserves $WIG."
-          ],
-          "writable": true,
-          "optional": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  104,
-                  111,
-                  108,
-                  100,
-                  105,
-                  110,
-                  103
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "user"
-              }
-            ]
-          }
-        }
-      ],
-      "args": []
-    },
-    {
       "name": "claimBoost",
       "discriminator": [
         2,
@@ -211,7 +31,7 @@ export type Wig = {
           "writable": true,
           "signer": true,
           "relations": [
-            "position"
+            "call"
           ]
         },
         {
@@ -233,7 +53,7 @@ export type Wig = {
           }
         },
         {
-          "name": "position",
+          "name": "call",
           "writable": true
         },
         {
@@ -378,6 +198,37 @@ export type Wig = {
         {
           "name": "systemProgram",
           "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "closeCall",
+      "discriminator": [
+        117,
+        97,
+        120,
+        252,
+        217,
+        142,
+        7,
+        207
+      ],
+      "accounts": [
+        {
+          "name": "signer",
+          "signer": true
+        },
+        {
+          "name": "call",
+          "writable": true
+        },
+        {
+          "name": "user",
+          "writable": true,
+          "relations": [
+            "call"
+          ]
         }
       ],
       "args": []
@@ -566,51 +417,20 @@ export type Wig = {
       "args": []
     },
     {
-      "name": "closePosition",
+      "name": "closeLegacy",
       "discriminator": [
-        123,
-        134,
-        81,
-        0,
-        49,
-        68,
-        98,
-        98
-      ],
-      "accounts": [
-        {
-          "name": "user",
-          "writable": true,
-          "signer": true,
-          "relations": [
-            "position"
-          ]
-        },
-        {
-          "name": "position",
-          "writable": true
-        },
-        {
-          "name": "round"
-        }
-      ],
-      "args": []
-    },
-    {
-      "name": "closeRound",
-      "discriminator": [
-        149,
-        14,
-        81,
-        88,
-        230,
+        119,
+        17,
+        150,
+        2,
         226,
-        234,
-        37
+        13,
+        36,
+        75
       ],
       "accounts": [
         {
-          "name": "keeper",
+          "name": "admin",
           "signer": true,
           "relations": [
             "config"
@@ -635,167 +455,52 @@ export type Wig = {
           }
         },
         {
-          "name": "round",
+          "name": "target",
           "writable": true
         },
         {
-          "name": "vault",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  118,
-                  97,
-                  117,
-                  108,
-                  116
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "round"
-              }
-            ]
-          }
+          "name": "destination",
+          "writable": true
         },
         {
-          "name": "rentPayer",
-          "writable": true,
-          "relations": [
-            "round"
-          ]
+          "name": "round",
+          "optional": true
         }
       ],
       "args": []
     },
     {
-      "name": "createRound",
+      "name": "deposit",
       "discriminator": [
-        229,
-        218,
-        236,
-        169,
-        231,
-        80,
-        134,
-        112
+        242,
+        35,
+        198,
+        137,
+        82,
+        225,
+        242,
+        182
       ],
       "accounts": [
         {
-          "name": "keeper",
-          "docs": [
-            "Approves the token, and pays for the market account, which is never closed."
-          ],
-          "writable": true,
-          "signer": true,
-          "relations": [
-            "config"
-          ]
-        },
-        {
-          "name": "payer",
-          "docs": [
-            "Pays the round's rent and gets it back when the round closes. The keeper, or the first caller."
-          ],
+          "name": "signer",
           "writable": true,
           "signer": true
         },
         {
-          "name": "config",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  99,
-                  111,
-                  110,
-                  102,
-                  105,
-                  103
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "name": "market",
+          "name": "house",
           "writable": true,
           "pda": {
             "seeds": [
               {
                 "kind": "const",
                 "value": [
-                  109,
-                  97,
-                  114,
-                  107,
-                  101,
-                  116
-                ]
-              },
-              {
-                "kind": "arg",
-                "path": "mint"
-              },
-              {
-                "kind": "arg",
-                "path": "duration"
-              }
-            ]
-          }
-        },
-        {
-          "name": "round",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  114,
+                  104,
                   111,
                   117,
-                  110,
-                  100
+                  115,
+                  101
                 ]
-              },
-              {
-                "kind": "arg",
-                "path": "mint"
-              },
-              {
-                "kind": "arg",
-                "path": "duration"
-              },
-              {
-                "kind": "account",
-                "path": "market.next_round_id",
-                "account": "market"
-              }
-            ]
-          }
-        },
-        {
-          "name": "vault",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  118,
-                  97,
-                  117,
-                  108,
-                  116
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "round"
               }
             ]
           }
@@ -807,20 +512,8 @@ export type Wig = {
       ],
       "args": [
         {
-          "name": "mint",
-          "type": "pubkey"
-        },
-        {
-          "name": "duration",
-          "type": "i64"
-        },
-        {
-          "name": "category",
-          "type": {
-            "defined": {
-              "name": "category"
-            }
-          }
+          "name": "amount",
+          "type": "u64"
         }
       ]
     },
@@ -1204,20 +897,21 @@ export type Wig = {
       ]
     },
     {
-      "name": "lockRound",
+      "name": "initHouse",
       "discriminator": [
-        68,
-        124,
-        43,
-        230,
-        30,
-        44,
-        248,
-        227
+        179,
+        199,
+        91,
+        87,
+        163,
+        192,
+        163,
+        183
       ],
       "accounts": [
         {
-          "name": "keeper",
+          "name": "admin",
+          "writable": true,
           "signer": true,
           "relations": [
             "config"
@@ -1242,45 +936,29 @@ export type Wig = {
           }
         },
         {
-          "name": "market",
+          "name": "house",
           "writable": true,
           "pda": {
             "seeds": [
               {
                 "kind": "const",
                 "value": [
-                  109,
-                  97,
-                  114,
-                  107,
-                  101,
-                  116
+                  104,
+                  111,
+                  117,
+                  115,
+                  101
                 ]
-              },
-              {
-                "kind": "account",
-                "path": "round.mint",
-                "account": "round"
-              },
-              {
-                "kind": "account",
-                "path": "round.duration",
-                "account": "round"
               }
             ]
           }
         },
         {
-          "name": "round",
-          "writable": true
+          "name": "systemProgram",
+          "address": "11111111111111111111111111111111"
         }
       ],
-      "args": [
-        {
-          "name": "startPrice",
-          "type": "u64"
-        }
-      ]
+      "args": []
     },
     {
       "name": "placeCall",
@@ -1319,56 +997,72 @@ export type Wig = {
           }
         },
         {
-          "name": "round",
-          "writable": true
-        },
-        {
-          "name": "vault",
+          "name": "house",
           "writable": true,
           "pda": {
             "seeds": [
               {
                 "kind": "const",
                 "value": [
-                  118,
-                  97,
+                  104,
+                  111,
                   117,
-                  108,
-                  116
+                  115,
+                  101
                 ]
-              },
-              {
-                "kind": "account",
-                "path": "round"
               }
             ]
           }
         },
         {
-          "name": "position",
+          "name": "mint"
+        },
+        {
+          "name": "exposure",
           "writable": true,
           "pda": {
             "seeds": [
               {
                 "kind": "const",
                 "value": [
+                  101,
+                  120,
                   112,
                   111,
                   115,
-                  105,
-                  116,
-                  105,
-                  111,
-                  110
+                  117,
+                  114,
+                  101
                 ]
               },
               {
                 "kind": "account",
-                "path": "round"
+                "path": "mint"
+              }
+            ]
+          }
+        },
+        {
+          "name": "call",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  97,
+                  108,
+                  108
+                ]
               },
               {
                 "kind": "account",
                 "path": "user"
+              },
+              {
+                "kind": "arg",
+                "path": "nonce"
               }
             ]
           }
@@ -1409,28 +1103,121 @@ export type Wig = {
           "optional": true
         },
         {
+          "name": "instructions",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        },
+        {
           "name": "systemProgram",
           "address": "11111111111111111111111111111111"
         }
       ],
       "args": [
         {
-          "name": "side",
-          "type": {
-            "defined": {
-              "name": "side"
-            }
+          "name": "nonce",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "refundStaleCall",
+      "discriminator": [
+        165,
+        180,
+        206,
+        255,
+        129,
+        249,
+        142,
+        38
+      ],
+      "accounts": [
+        {
+          "name": "signer",
+          "signer": true
+        },
+        {
+          "name": "house",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  111,
+                  117,
+                  115,
+                  101
+                ]
+              }
+            ]
           }
         },
         {
-          "name": "stake",
-          "type": "u64"
+          "name": "exposure",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  120,
+                  112,
+                  111,
+                  115,
+                  117,
+                  114,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "call.mint",
+                "account": "call"
+              }
+            ]
+          }
         },
         {
-          "name": "risk",
-          "type": "u8"
+          "name": "call",
+          "writable": true
+        },
+        {
+          "name": "user",
+          "writable": true,
+          "relations": [
+            "call"
+          ]
+        },
+        {
+          "name": "holding",
+          "writable": true,
+          "optional": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  111,
+                  108,
+                  100,
+                  105,
+                  110,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "call.user",
+                "account": "call"
+              }
+            ]
+          }
         }
-      ]
+      ],
+      "args": []
     },
     {
       "name": "releaseCapacity",
@@ -1450,11 +1237,8 @@ export type Wig = {
           "signer": true
         },
         {
-          "name": "position",
+          "name": "call",
           "writable": true
-        },
-        {
-          "name": "round"
         },
         {
           "name": "holding",
@@ -1475,8 +1259,8 @@ export type Wig = {
               },
               {
                 "kind": "account",
-                "path": "position.user",
-                "account": "position"
+                "path": "call.user",
+                "account": "call"
               }
             ]
           }
@@ -1484,9 +1268,28 @@ export type Wig = {
         {
           "name": "epoch",
           "docs": [
-            "The epoch a winning round counts in. Only needed for winners."
+            "The epoch the call's hit counts in."
           ],
-          "optional": true
+          "optional": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  112,
+                  111,
+                  99,
+                  104
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "epoch.id",
+                "account": "boostEpoch"
+              }
+            ]
+          }
         }
       ],
       "args": []
@@ -1617,16 +1420,16 @@ export type Wig = {
       ]
     },
     {
-      "name": "settleRound",
+      "name": "settleCall",
       "discriminator": [
-        40,
-        101,
-        18,
-        1,
-        31,
-        129,
-        52,
-        77
+        58,
+        230,
+        6,
+        58,
+        104,
+        245,
+        154,
+        227
       ],
       "accounts": [
         {
@@ -1655,8 +1458,59 @@ export type Wig = {
           }
         },
         {
-          "name": "round",
+          "name": "house",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  111,
+                  117,
+                  115,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "exposure",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  101,
+                  120,
+                  112,
+                  111,
+                  115,
+                  117,
+                  114,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "call.mint",
+                "account": "call"
+              }
+            ]
+          }
+        },
+        {
+          "name": "call",
           "writable": true
+        },
+        {
+          "name": "user",
+          "writable": true,
+          "relations": [
+            "call"
+          ]
         },
         {
           "name": "boostVault",
@@ -1683,6 +1537,9 @@ export type Wig = {
         },
         {
           "name": "epoch",
+          "docs": [
+            "The current boost epoch: a hit counts towards it."
+          ],
           "writable": true,
           "pda": {
             "seeds": [
@@ -1703,12 +1560,45 @@ export type Wig = {
               }
             ]
           }
+        },
+        {
+          "name": "holding",
+          "docs": [
+            "Needed while the call reserves $WIG."
+          ],
+          "writable": true,
+          "optional": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  111,
+                  108,
+                  100,
+                  105,
+                  110,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "call.user",
+                "account": "call"
+              }
+            ]
+          }
         }
       ],
       "args": [
         {
-          "name": "endPrice",
-          "type": "u64"
+          "name": "outcome",
+          "type": {
+            "defined": {
+              "name": "outcome"
+            }
+          }
         }
       ]
     },
@@ -1777,6 +1667,68 @@ export type Wig = {
         {
           "name": "destination",
           "writable": true
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "sweepSurplus",
+      "discriminator": [
+        144,
+        67,
+        197,
+        177,
+        218,
+        200,
+        50,
+        24
+      ],
+      "accounts": [
+        {
+          "name": "signer",
+          "signer": true
+        },
+        {
+          "name": "house",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  111,
+                  117,
+                  115,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "boostVault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  111,
+                  111,
+                  115,
+                  116,
+                  95,
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
         }
       ],
       "args": []
@@ -1853,26 +1805,9 @@ export type Wig = {
           }
         },
         {
-          "name": "winFeeBps",
-          "type": {
-            "option": "u16"
-          }
-        },
-        {
           "name": "distributor",
           "type": {
             "option": "pubkey"
-          }
-        },
-        {
-          "name": "maxMoveBps",
-          "type": {
-            "option": {
-              "array": [
-                "u16",
-                10
-              ]
-            }
           }
         },
         {
@@ -1899,26 +1834,27 @@ export type Wig = {
       ]
     },
     {
-      "name": "upgradeConfig",
+      "name": "updateHouse",
       "discriminator": [
-        129,
-        185,
-        25,
-        221,
-        96,
-        63,
-        251,
-        97
+        13,
+        153,
+        166,
+        250,
+        48,
+        39,
+        227,
+        200
       ],
       "accounts": [
         {
           "name": "admin",
-          "writable": true,
-          "signer": true
+          "signer": true,
+          "relations": [
+            "config"
+          ]
         },
         {
           "name": "config",
-          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -1936,11 +1872,102 @@ export type Wig = {
           }
         },
         {
-          "name": "systemProgram",
-          "address": "11111111111111111111111111111111"
+          "name": "house",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  111,
+                  117,
+                  115,
+                  101
+                ]
+              }
+            ]
+          }
         }
       ],
-      "args": []
+      "args": [
+        {
+          "name": "params",
+          "type": {
+            "defined": {
+              "name": "houseParams"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "withdraw",
+      "discriminator": [
+        183,
+        18,
+        70,
+        156,
+        148,
+        109,
+        161,
+        34
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "house",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  111,
+                  117,
+                  115,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "destination",
+          "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
     }
   ],
   "accounts": [
@@ -1984,6 +2011,19 @@ export type Wig = {
       ]
     },
     {
+      "name": "call",
+      "discriminator": [
+        62,
+        231,
+        169,
+        58,
+        154,
+        150,
+        83,
+        196
+      ]
+    },
+    {
       "name": "config",
       "discriminator": [
         155,
@@ -1994,6 +2034,19 @@ export type Wig = {
         250,
         204,
         130
+      ]
+    },
+    {
+      "name": "exposure",
+      "discriminator": [
+        248,
+        75,
+        204,
+        21,
+        92,
+        251,
+        197,
+        147
       ]
     },
     {
@@ -2010,55 +2063,16 @@ export type Wig = {
       ]
     },
     {
-      "name": "market",
+      "name": "house",
       "discriminator": [
-        219,
-        190,
-        213,
-        55,
-        0,
-        227,
-        198,
-        154
-      ]
-    },
-    {
-      "name": "position",
-      "discriminator": [
-        170,
-        188,
-        143,
-        228,
-        122,
-        64,
-        247,
-        208
-      ]
-    },
-    {
-      "name": "round",
-      "discriminator": [
-        87,
-        127,
-        165,
-        51,
-        73,
-        78,
-        116,
-        174
-      ]
-    },
-    {
-      "name": "roundVault",
-      "discriminator": [
-        143,
-        169,
-        210,
-        32,
-        221,
-        123,
+        21,
+        145,
+        94,
+        109,
+        254,
         199,
-        119
+        210,
+        151
       ]
     }
   ],
@@ -2090,16 +2104,16 @@ export type Wig = {
       ]
     },
     {
-      "name": "claimed",
+      "name": "callSettled",
       "discriminator": [
-        217,
-        192,
-        123,
-        72,
-        108,
+        240,
+        201,
+        54,
+        197,
+        132,
+        33,
         150,
-        248,
-        33
+        213
       ]
     },
     {
@@ -2116,42 +2130,16 @@ export type Wig = {
       ]
     },
     {
-      "name": "roundCreated",
+      "name": "surplusSwept",
       "discriminator": [
-        16,
-        19,
-        68,
-        117,
-        87,
-        198,
-        7,
-        124
-      ]
-    },
-    {
-      "name": "roundFinal",
-      "discriminator": [
-        0,
-        13,
-        215,
-        147,
-        149,
-        25,
-        103,
-        5
-      ]
-    },
-    {
-      "name": "roundLocked",
-      "discriminator": [
-        19,
-        58,
-        91,
-        157,
-        24,
-        76,
-        207,
-        7
+        10,
+        228,
+        130,
+        83,
+        221,
+        240,
+        210,
+        32
       ]
     }
   ],
@@ -2168,158 +2156,193 @@ export type Wig = {
     },
     {
       "code": 6002,
-      "name": "invalidDuration",
-      "msg": "This kind of token doesn't get rounds of that length"
-    },
-    {
-      "code": 6003,
       "name": "invalidRiskLimits",
       "msg": "Risk limits must be 5-100 in steps of 5, min <= max"
     },
     {
-      "code": 6004,
+      "code": 6003,
       "name": "invalidRisk",
       "msg": "Risk must be within the limits, in steps of 5"
     },
     {
-      "code": 6005,
+      "code": 6004,
       "name": "stakeTooSmall",
       "msg": "Stake is too small to put anything at risk"
     },
     {
-      "code": 6006,
-      "name": "roundAlreadyOpen",
-      "msg": "A round is already taking calls for this token and expiry"
-    },
-    {
-      "code": 6007,
-      "name": "callsClosed",
-      "msg": "Calls are closed for this round"
-    },
-    {
-      "code": 6008,
+      "code": 6005,
       "name": "tooEarly",
       "msg": "Too early"
     },
     {
-      "code": 6009,
+      "code": 6006,
       "name": "tooLate",
       "msg": "Too late"
     },
     {
-      "code": 6010,
-      "name": "wrongStatus",
-      "msg": "Round is not in the right status"
-    },
-    {
-      "code": 6011,
-      "name": "oneSided",
-      "msg": "One side has nothing at risk; cancel the round instead"
-    },
-    {
-      "code": 6012,
-      "name": "notCancellable",
-      "msg": "Round cannot be cancelled"
-    },
-    {
-      "code": 6013,
+      "code": 6007,
       "name": "invalidPrice",
       "msg": "Price must be greater than zero"
     },
     {
-      "code": 6014,
+      "code": 6008,
       "name": "alreadyClaimed",
       "msg": "Already claimed"
     },
     {
-      "code": 6015,
-      "name": "claimPayoutFirst",
-      "msg": "Claim the round payout first"
-    },
-    {
-      "code": 6016,
+      "code": 6009,
       "name": "noBoost",
-      "msg": "Position is not eligible for boost"
+      "msg": "Not eligible for boost"
     },
     {
-      "code": 6017,
+      "code": 6010,
       "name": "wrongEpochState",
       "msg": "Epoch is not in the right state"
     },
     {
-      "code": 6018,
+      "code": 6011,
       "name": "boostExpired",
       "msg": "Boost claim window has ended"
     },
     {
-      "code": 6019,
-      "name": "payoutsOutstanding",
-      "msg": "Round still owes payouts"
-    },
-    {
-      "code": 6020,
+      "code": 6012,
       "name": "nothingToSweep",
       "msg": "There is no SOL to sweep"
     },
     {
-      "code": 6021,
+      "code": 6013,
       "name": "insufficientVault",
       "msg": "Vault balance is too low"
     },
     {
-      "code": 6022,
+      "code": 6014,
       "name": "missingMint",
       "msg": "Pass the $WIG mint along with the holding"
     },
     {
-      "code": 6023,
+      "code": 6015,
       "name": "missingHolding",
       "msg": "Pass the user's holding account"
     },
     {
-      "code": 6024,
+      "code": 6016,
       "name": "holdingInUse",
       "msg": "Open calls still use this holding"
     },
     {
-      "code": 6025,
+      "code": 6017,
       "name": "alreadyReleased",
       "msg": "Boost capacity was already released"
     },
     {
-      "code": 6026,
+      "code": 6018,
       "name": "releaseCapacityFirst",
-      "msg": "Release the position's boost capacity first"
+      "msg": "Release the call's boost capacity first"
     },
     {
-      "code": 6027,
+      "code": 6019,
       "name": "boostPending",
       "msg": "This win's boost can still be claimed"
     },
     {
-      "code": 6028,
+      "code": 6020,
       "name": "boostCapReached",
       "msg": "You've reached the boost limit for this epoch"
     },
     {
-      "code": 6029,
-      "name": "feeTooHigh",
-      "msg": "The win fee can be at most 3%"
-    },
-    {
-      "code": 6030,
-      "name": "invalidCap",
-      "msg": "The move that wins the most must be set and above zero"
-    },
-    {
-      "code": 6031,
+      "code": 6021,
       "name": "invalidTiers",
       "msg": "Boost tiers must rise from above 0%, with multipliers from 1x to 2x"
     },
     {
-      "code": 6032,
+      "code": 6022,
       "name": "invalidBoostRatio",
       "msg": "The boost limit per win must be above zero"
+    },
+    {
+      "code": 6023,
+      "name": "missingQuote",
+      "msg": "Place the call with a quote signed by the keeper, in the instruction just before it"
+    },
+    {
+      "code": 6024,
+      "name": "badQuote",
+      "msg": "The quote doesn't match this call or wasn't signed by the keeper"
+    },
+    {
+      "code": 6025,
+      "name": "quoteExpired",
+      "msg": "The quote has expired; get a new one"
+    },
+    {
+      "code": 6026,
+      "name": "invalidDuration",
+      "msg": "Calls can run for 1, 2, 4, 6, 12 or 24 hours"
+    },
+    {
+      "code": 6027,
+      "name": "invalidTarget",
+      "msg": "The target must be above the price for Up and below it for Down"
+    },
+    {
+      "code": 6028,
+      "name": "multiplierTooHigh",
+      "msg": "The multiplier is above the vault's limit"
+    },
+    {
+      "code": 6029,
+      "name": "payoutTooLarge",
+      "msg": "The vault can't take a call this big right now"
+    },
+    {
+      "code": 6030,
+      "name": "tokenLimit",
+      "msg": "The vault already stands to pay too much on this token"
+    },
+    {
+      "code": 6031,
+      "name": "vaultLimit",
+      "msg": "The vault already stands to pay too much on open calls"
+    },
+    {
+      "code": 6032,
+      "name": "dailyLimit",
+      "msg": "This token's payouts for today have reached their limit"
+    },
+    {
+      "code": 6033,
+      "name": "pumpLimit",
+      "msg": "Too big for this token's pool: it would be cheap to move the price to the target"
+    },
+    {
+      "code": 6034,
+      "name": "paused",
+      "msg": "Calls are paused"
+    },
+    {
+      "code": 6035,
+      "name": "notOpen",
+      "msg": "This call isn't open"
+    },
+    {
+      "code": 6036,
+      "name": "stillOpen",
+      "msg": "This call is still open"
+    },
+    {
+      "code": 6037,
+      "name": "invalidParams",
+      "msg": "The vault limits must be above zero and within their maximums"
+    },
+    {
+      "code": 6038,
+      "name": "wouldUnderfund",
+      "msg": "That would leave the vault unable to cover its open calls"
+    },
+    {
+      "code": 6039,
+      "name": "notLegacy",
+      "msg": "Not a leftover account from rounds, or it still holds funds"
     }
   ],
   "types": [
@@ -2393,14 +2416,15 @@ export type Wig = {
           {
             "name": "totalWin",
             "docs": [
-              "What every winner in rounds settled this epoch won, before the win fee. Lamports."
+              "What every call that hit this epoch paid. Lamports."
             ],
             "type": "u64"
           },
           {
             "name": "totalWeight",
             "docs": [
-              "The same for winners who hold $WIG, times their boost multipliers. The pot is shared by this."
+              "The same for callers who hold $WIG, capped at the value they reserved, times their boost multipliers.",
+              "The pot is shared by this."
             ],
             "type": "u64"
           },
@@ -2468,7 +2492,7 @@ export type Wig = {
       "name": "boostVault",
       "docs": [
         "Bookkeeping for the boost pot. The $WIG itself is in the `boost_wig` token account.",
-        "Win fees and rounding dust from rounds land here as SOL."
+        "The vault's surplus share lands here as SOL, for the distribution wallet to swap into $WIG."
       ],
       "type": {
         "kind": "struct",
@@ -2492,16 +2516,37 @@ export type Wig = {
       }
     },
     {
-      "name": "callPlaced",
+      "name": "call",
+      "docs": [
+        "One caller's call. The terms were quoted by the keeper and can't change after it's placed."
+      ],
       "type": {
         "kind": "struct",
         "fields": [
           {
-            "name": "round",
+            "name": "user",
             "type": "pubkey"
           },
           {
-            "name": "user",
+            "name": "status",
+            "docs": [
+              "Kept at fixed offsets so clients can filter on them: 40 and 41."
+            ],
+            "type": {
+              "defined": {
+                "name": "callStatus"
+              }
+            }
+          },
+          {
+            "name": "capacityReleased",
+            "docs": [
+              "True once this call no longer reserves any of the wallet's $WIG."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "mint",
             "type": "pubkey"
           },
           {
@@ -2513,43 +2558,124 @@ export type Wig = {
             }
           },
           {
+            "name": "nonce",
+            "type": "u64"
+          },
+          {
+            "name": "entryPrice",
+            "docs": [
+              "USD scaled by PRICE_SCALE."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "targetPrice",
+            "type": "u64"
+          },
+          {
+            "name": "placedTs",
+            "type": "i64"
+          },
+          {
+            "name": "deadlineTs",
+            "type": "i64"
+          },
+          {
+            "name": "settledTs",
+            "type": "i64"
+          },
+          {
+            "name": "hitTs",
+            "docs": [
+              "When the target was reached. Zero unless it hit."
+            ],
+            "type": "i64"
+          },
+          {
             "name": "stake",
             "type": "u64"
           },
           {
             "name": "atRisk",
             "type": "u64"
+          },
+          {
+            "name": "risk",
+            "type": "u8"
+          },
+          {
+            "name": "multiplierBps",
+            "docs": [
+              "10_000 is 1x."
+            ],
+            "type": "u32"
+          },
+          {
+            "name": "chanceBps",
+            "docs": [
+              "The chance shown when quoted, in basis points."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "payout",
+            "docs": [
+              "At-risk × multiplier: what a hit pays on top of the stake that wasn't at risk."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "paid",
+            "docs": [
+              "What the caller received at settlement."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "eligible",
+            "docs": [
+              "Lamports of the wallet's $WIG value this call reserves. Zero means no boost."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "multiplierPct",
+            "docs": [
+              "Boost multiplier in percent when the call was placed. A later rise doesn't count."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "boostEpoch",
+            "type": {
+              "option": "u64"
+            }
+          },
+          {
+            "name": "boostClaimed",
+            "type": "bool"
+          },
+          {
+            "name": "boostPaid",
+            "docs": [
+              "Raw $WIG."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
           }
         ]
       }
     },
     {
-      "name": "category",
-      "docs": [
-        "Decides which expiries a token gets and how far its price has to go for the most. The keeper vouches for it."
-      ],
-      "type": {
-        "kind": "enum",
-        "variants": [
-          {
-            "name": "new"
-          },
-          {
-            "name": "established"
-          },
-          {
-            "name": "majors"
-          }
-        ]
-      }
-    },
-    {
-      "name": "claimed",
+      "name": "callPlaced",
       "type": {
         "kind": "struct",
         "fields": [
           {
-            "name": "round",
+            "name": "call",
             "type": "pubkey"
           },
           {
@@ -2557,12 +2683,95 @@ export type Wig = {
             "type": "pubkey"
           },
           {
-            "name": "payout",
+            "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "side",
+            "type": {
+              "defined": {
+                "name": "side"
+              }
+            }
+          },
+          {
+            "name": "entryPrice",
             "type": "u64"
           },
           {
-            "name": "winFee",
+            "name": "targetPrice",
             "type": "u64"
+          },
+          {
+            "name": "deadlineTs",
+            "type": "i64"
+          },
+          {
+            "name": "stake",
+            "type": "u64"
+          },
+          {
+            "name": "atRisk",
+            "type": "u64"
+          },
+          {
+            "name": "multiplierBps",
+            "type": "u32"
+          },
+          {
+            "name": "nonce",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "callSettled",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "call",
+            "type": "pubkey"
+          },
+          {
+            "name": "user",
+            "type": "pubkey"
+          },
+          {
+            "name": "status",
+            "type": {
+              "defined": {
+                "name": "callStatus"
+              }
+            }
+          },
+          {
+            "name": "paid",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "callStatus",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "open"
+          },
+          {
+            "name": "hit"
+          },
+          {
+            "name": "miss"
+          },
+          {
+            "name": "refunded"
+          },
+          {
+            "name": "void"
           }
         ]
       }
@@ -2601,6 +2810,9 @@ export type Wig = {
           },
           {
             "name": "minRisk",
+            "docs": [
+              "Risk limits for calls, in percent of the stake."
+            ],
             "type": "u8"
           },
           {
@@ -2608,12 +2820,11 @@ export type Wig = {
             "type": "u8"
           },
           {
-            "name": "priceSource",
-            "type": {
-              "defined": {
-                "name": "priceSource"
-              }
-            }
+            "name": "unusedPriceSource",
+            "docs": [
+              "Unused since calls replaced rounds. Kept so the account keeps its layout."
+            ],
+            "type": "u8"
           },
           {
             "name": "bump",
@@ -2627,24 +2838,23 @@ export type Wig = {
             "type": "u64"
           },
           {
-            "name": "winFeeBps",
+            "name": "unusedWinFeeBps",
             "docs": [
-              "Taken from winnings and paid to the boost vault. Each round keeps the value it opened with."
+              "Unused since calls replaced rounds."
             ],
             "type": "u16"
           },
           {
             "name": "distributor",
             "docs": [
-              "Swaps the boost vault's SOL to $WIG each epoch. May sweep that SOL, and nothing else."
+              "Swaps the boost vault's SOL to $WIG. May sweep that SOL, and nothing else."
             ],
             "type": "pubkey"
           },
           {
-            "name": "maxMoveBps",
+            "name": "unusedMoveCaps",
             "docs": [
-              "The Up move that wins the most, for each kind of token and expiry, in basis points and in the order of `CAPS`.",
-              "Each round keeps the value it opened with."
+              "Unused since calls replaced rounds."
             ],
             "type": {
               "array": [
@@ -2672,7 +2882,7 @@ export type Wig = {
           {
             "name": "maxBoostRatioBps",
             "docs": [
-              "Most boost one position can receive: its value when claimed, in basis points of the SOL the position won."
+              "Most boost one call can receive: its value when claimed, in basis points of the call's payout."
             ],
             "type": "u16"
           },
@@ -2703,6 +2913,40 @@ export type Wig = {
           {
             "name": "pot",
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "exposure",
+      "docs": [
+        "Per token: what the vault stands to pay on it."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "openLiability",
+            "type": "u64"
+          },
+          {
+            "name": "day",
+            "docs": [
+              "UTC day number that `paid_today` is for."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "paidToday",
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
           }
         ]
       }
@@ -2741,410 +2985,214 @@ export type Wig = {
       }
     },
     {
-      "name": "market",
+      "name": "house",
       "docs": [
-        "Per (mint, duration) counter. Guarantees only one round takes calls at a time."
+        "The protocol's side of every call. Its SOL is this account's own balance: stakes of open calls, plus the vault's",
+        "capital, plus rent."
       ],
       "type": {
         "kind": "struct",
         "fields": [
           {
-            "name": "mint",
-            "type": "pubkey"
-          },
-          {
-            "name": "duration",
-            "type": "i64"
-          },
-          {
-            "name": "nextRoundId",
-            "type": "u64"
-          },
-          {
-            "name": "openRound",
-            "type": {
-              "option": "pubkey"
-            }
-          },
-          {
-            "name": "bump",
-            "type": "u8"
-          }
-        ]
-      }
-    },
-    {
-      "name": "position",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "round",
-            "type": "pubkey"
-          },
-          {
-            "name": "user",
-            "type": "pubkey"
-          },
-          {
-            "name": "capacityReleased",
-            "docs": [
-              "True once this position no longer reserves any of the wallet's $WIG. At a fixed offset for filtering."
-            ],
-            "type": "bool"
-          },
-          {
-            "name": "stake",
-            "type": "u64"
-          },
-          {
-            "name": "atRisk",
-            "type": "u64"
-          },
-          {
-            "name": "eligible",
-            "docs": [
-              "Lamports of the wallet's $WIG value this position reserves. Up to its at-risk while the round runs, and up to",
-              "its gross win once a win is claimed. Zero means no boost."
-            ],
-            "type": "u64"
-          },
-          {
-            "name": "payout",
-            "type": "u64"
-          },
-          {
-            "name": "boostPaid",
-            "docs": [
-              "Raw $WIG."
-            ],
-            "type": "u64"
-          },
-          {
-            "name": "boostEpoch",
-            "docs": [
-              "Set at claim if this position won."
-            ],
-            "type": {
-              "option": "u64"
-            }
-          },
-          {
-            "name": "placedTs",
-            "type": "i64"
-          },
-          {
-            "name": "side",
-            "type": {
-              "defined": {
-                "name": "side"
-              }
-            }
-          },
-          {
-            "name": "risk",
-            "type": "u8"
-          },
-          {
-            "name": "claimed",
-            "type": "bool"
-          },
-          {
-            "name": "boostClaimed",
-            "type": "bool"
-          },
-          {
             "name": "bump",
             "type": "u8"
           },
           {
-            "name": "multiplierPct",
-            "docs": [
-              "Boost multiplier in percent when the call was placed. A later rise doesn't count."
-            ],
-            "type": "u8"
-          },
-          {
-            "name": "win",
-            "docs": [
-              "Lamports won, before the win fee. Set at claim."
-            ],
-            "type": "u64"
-          }
-        ]
-      }
-    },
-    {
-      "name": "priceSource",
-      "docs": [
-        "Where round prices come from. Add a variant per oracle and handle it in `oracle.rs`."
-      ],
-      "type": {
-        "kind": "enum",
-        "variants": [
-          {
-            "name": "keeper"
-          }
-        ]
-      }
-    },
-    {
-      "name": "round",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "mint",
-            "type": "pubkey"
-          },
-          {
-            "name": "status",
-            "docs": [
-              "Kept at a fixed offset so clients can filter on it."
-            ],
+            "name": "params",
             "type": {
               "defined": {
-                "name": "roundStatus"
+                "name": "houseParams"
               }
             }
           },
           {
-            "name": "duration",
-            "type": "i64"
-          },
-          {
-            "name": "id",
-            "type": "u64"
-          },
-          {
-            "name": "rentPayer",
-            "type": "pubkey"
-          },
-          {
-            "name": "openTs",
-            "type": "i64"
-          },
-          {
-            "name": "lockTs",
-            "type": "i64"
-          },
-          {
-            "name": "endTs",
-            "type": "i64"
-          },
-          {
-            "name": "settledTs",
-            "type": "i64"
-          },
-          {
-            "name": "startPrice",
+            "name": "openStake",
             "docs": [
-              "USD scaled by PRICE_SCALE. Zero until posted."
+              "Stakes of open calls. Not the vault's: each is paid back in part or in full."
             ],
             "type": "u64"
           },
           {
-            "name": "endPrice",
-            "type": "u64"
-          },
-          {
-            "name": "upStake",
-            "type": "u64"
-          },
-          {
-            "name": "downStake",
-            "type": "u64"
-          },
-          {
-            "name": "upAtRisk",
-            "type": "u64"
-          },
-          {
-            "name": "downAtRisk",
-            "type": "u64"
-          },
-          {
-            "name": "upWeight",
+            "name": "openLiability",
             "docs": [
-              "At-risk times boost multiplier, summed over the callers who hold $WIG."
+              "What open calls would pay if they all hit: the sum of at-risk × multiplier."
             ],
             "type": "u64"
           },
           {
-            "name": "downWeight",
-            "type": "u64"
-          },
-          {
-            "name": "upCount",
-            "type": "u32"
-          },
-          {
-            "name": "downCount",
-            "type": "u32"
-          },
-          {
-            "name": "owed",
+            "name": "peaks",
             "docs": [
-              "Lamports of user funds still in the vault."
+              "Highest open liability in each of the last five weeks, by week number modulo 5."
             ],
-            "type": "u64"
-          },
-          {
-            "name": "maxMoveBps",
-            "docs": [
-              "From `Config::max_move_bps` when the round opened, so the terms can't change after people have called.",
-              "Zero for rounds from before winnings depended on the move. Those are refunded."
-            ],
-            "type": "u16"
-          },
-          {
-            "name": "reserved",
             "type": {
               "array": [
-                "u8",
-                2
+                "u64",
+                5
               ]
             }
           },
           {
-            "name": "losersSettled",
+            "name": "peakWeek",
             "docs": [
-              "At-risk of the losers who have claimed. With `winners_settled`, tells how much of the pot is accounted for."
+              "The week the newest entry in `peaks` belongs to."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "lastSweepTs",
+            "type": "i64"
+          },
+          {
+            "name": "calls",
+            "docs": [
+              "All-time, over settled calls."
             ],
             "type": "u64"
           },
           {
-            "name": "boostEpoch",
+            "name": "hits",
+            "type": "u64"
+          },
+          {
+            "name": "totalKept",
             "docs": [
-              "Boost epoch this round counted toward, once settled."
+              "At-risk kept from calls that missed."
             ],
-            "type": {
-              "option": "u64"
-            }
+            "type": "u64"
           },
           {
-            "name": "bump",
-            "type": "u8"
-          },
-          {
-            "name": "vaultBump",
-            "type": "u8"
-          },
-          {
-            "name": "winFeeBps",
+            "name": "totalPaid",
             "docs": [
-              "`Config::win_fee_bps` when the round opened."
+              "Payouts to calls that hit, and the at-risk of those calls, which was part of them."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "totalHitAtRisk",
+            "type": "u64"
+          },
+          {
+            "name": "totalSwept",
+            "docs": [
+              "Sent to the boost vault as the surplus share."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "deposited",
+            "type": "u64"
+          },
+          {
+            "name": "withdrawn",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "houseParams",
+      "docs": [
+        "Limits are in basis points of the vault's capital: its balance less rent and the stakes of open calls."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "maxMultiplierBps",
+            "docs": [
+              "10_000 is 1x."
+            ],
+            "type": "u32"
+          },
+          {
+            "name": "maxPayoutBps",
+            "type": "u16"
+          },
+          {
+            "name": "maxTokenOpenBps",
+            "type": "u16"
+          },
+          {
+            "name": "maxTotalOpenBps",
+            "type": "u16"
+          },
+          {
+            "name": "maxTokenDailyBps",
+            "docs": [
+              "Per token per UTC day: what was paid out plus what is still open."
             ],
             "type": "u16"
           },
           {
-            "name": "winnersSettled",
+            "name": "minReserve",
             "docs": [
-              "At-risk of the winners who have claimed. Last, so unsettled rounds from before it existed read as zero."
+              "The reserve target is the larger of this and `reserve_multiple_pct` of the 5-week peak open liability."
             ],
             "type": "u64"
-          }
-        ]
-      }
-    },
-    {
-      "name": "roundCreated",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "round",
-            "type": "pubkey"
           },
           {
-            "name": "mint",
-            "type": "pubkey"
+            "name": "reserveMultiplePct",
+            "type": "u16"
           },
           {
-            "name": "duration",
+            "name": "surplusShareBps",
+            "docs": [
+              "Share of the capital above the reserve target that each sweep sends to the boost vault."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "sweepInterval",
             "type": "i64"
           },
           {
-            "name": "id",
-            "type": "u64"
+            "name": "minHitDelay",
+            "docs": [
+              "A hit only counts this long after the call was placed."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "settleGrace",
+            "docs": [
+              "If the keeper hasn't settled a call this long after its deadline, the caller can take a full refund."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "paused",
+            "type": "bool"
           }
         ]
       }
     },
     {
-      "name": "roundFinal",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "round",
-            "type": "pubkey"
-          },
-          {
-            "name": "status",
-            "type": {
-              "defined": {
-                "name": "roundStatus"
-              }
-            }
-          },
-          {
-            "name": "endPrice",
-            "type": "u64"
-          }
-        ]
-      }
-    },
-    {
-      "name": "roundLocked",
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "round",
-            "type": "pubkey"
-          },
-          {
-            "name": "startPrice",
-            "type": "u64"
-          }
-        ]
-      }
-    },
-    {
-      "name": "roundStatus",
+      "name": "outcome",
+      "docs": [
+        "How the keeper found a call ended."
+      ],
       "type": {
         "kind": "enum",
         "variants": [
           {
-            "name": "open"
+            "name": "hit",
+            "fields": [
+              {
+                "name": "hitTs",
+                "type": "i64"
+              }
+            ]
           },
           {
-            "name": "locked"
+            "name": "miss"
           },
           {
-            "name": "upWon"
+            "name": "refund"
           },
           {
-            "name": "downWon"
-          },
-          {
-            "name": "flat"
-          },
-          {
-            "name": "cancelled"
+            "name": "void"
           }
         ]
-      }
-    },
-    {
-      "name": "roundVault",
-      "docs": [
-        "Holds the stakes of one round."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": []
       }
     },
     {
@@ -3157,6 +3205,22 @@ export type Wig = {
           },
           {
             "name": "down"
+          }
+        ]
+      }
+    },
+    {
+      "name": "surplusSwept",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "reserveTarget",
+            "type": "u64"
           }
         ]
       }
@@ -3187,17 +3251,14 @@ export type Wig = {
       "value": "[98, 111, 111, 115, 116, 95, 119, 105, 103]"
     },
     {
+      "name": "callSeed",
+      "type": "bytes",
+      "value": "[99, 97, 108, 108]"
+    },
+    {
       "name": "configSeed",
       "type": "bytes",
       "value": "[99, 111, 110, 102, 105, 103]"
-    },
-    {
-      "name": "defaultWinFeeBps",
-      "docs": [
-        "Share of a winner's winnings that goes to the boost vault, in basis points: 1%."
-      ],
-      "type": "u16",
-      "value": "100"
     },
     {
       "name": "epochSeed",
@@ -3205,14 +3266,19 @@ export type Wig = {
       "value": "[101, 112, 111, 99, 104]"
     },
     {
+      "name": "exposureSeed",
+      "type": "bytes",
+      "value": "[101, 120, 112, 111, 115, 117, 114, 101]"
+    },
+    {
       "name": "holdingSeed",
       "type": "bytes",
       "value": "[104, 111, 108, 100, 105, 110, 103]"
     },
     {
-      "name": "marketSeed",
+      "name": "houseSeed",
       "type": "bytes",
-      "value": "[109, 97, 114, 107, 101, 116]"
+      "value": "[104, 111, 117, 115, 101]"
     },
     {
       "name": "maxMultiplierPct",
@@ -3223,27 +3289,28 @@ export type Wig = {
       "value": "200"
     },
     {
-      "name": "maxWinFeeBps",
+      "name": "maxQuoteTtl",
       "docs": [
-        "The admin can't set it above 3%."
+        "A quote is good for this long, at most."
       ],
-      "type": "u16",
-      "value": "300"
+      "type": "i64",
+      "value": "60"
     },
     {
-      "name": "positionSeed",
-      "type": "bytes",
-      "value": "[112, 111, 115, 105, 116, 105, 111, 110]"
+      "name": "multiplierOne",
+      "docs": [
+        "Multipliers are in basis points of 1x."
+      ],
+      "type": "u32",
+      "value": "10000"
     },
     {
-      "name": "roundSeed",
+      "name": "quoteDomain",
+      "docs": [
+        "Signed quotes start with this, so a signature over anything else can't pass for one."
+      ],
       "type": "bytes",
-      "value": "[114, 111, 117, 110, 100]"
-    },
-    {
-      "name": "vaultSeed",
-      "type": "bytes",
-      "value": "[118, 97, 117, 108, 116]"
+      "value": "[119, 105, 103, 58, 113, 117, 111, 116, 101, 58, 118, 49]"
     },
     {
       "name": "wigPriceScale",

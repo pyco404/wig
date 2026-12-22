@@ -7,18 +7,17 @@ impl Holding {
         wig_value(self.amount, config.wig_price, config.wig_decimals)
     }
 
-    /// Reserves up to `wanted` of the value no other position is using, and returns how much it got.
+    /// Reserves up to `wanted` of the value no other call is using, and returns how much it got.
     pub fn reserve(&mut self, config: &Config, wanted: u64) -> Result<u64> {
         let got = wanted.min(self.value(config)?.saturating_sub(self.capacity_used));
         self.capacity_used = add(self.capacity_used, got)?;
         Ok(got)
     }
 
-    pub fn release(&mut self, position: &mut Position) -> Result<()> {
+    pub fn release(&mut self, call: &mut Call) {
         // Saturating: a holding closed and posted again starts from zero.
-        self.capacity_used = self.capacity_used.saturating_sub(position.eligible);
-        position.capacity_released = true;
-        Ok(())
+        self.capacity_used = self.capacity_used.saturating_sub(call.eligible);
+        call.capacity_released = true;
     }
 }
 
@@ -40,7 +39,7 @@ pub struct SetHolding<'info> {
 
 /// Posts a wallet's lowest $WIG balance over the last 24 hours, from the keeper's hourly snapshots.
 pub fn set_holding(ctx: Context<SetHolding>, amount: u64) -> Result<()> {
-    // init_if_needed is safe here: capacity reserved by positions is never reset.
+    // init_if_needed is safe here: capacity reserved by calls is never reset.
     let holding = &mut ctx.accounts.holding;
     holding.user = ctx.accounts.user.key();
     holding.bump = ctx.bumps.holding;
@@ -68,31 +67,27 @@ pub fn close_holding(ctx: Context<CloseHolding>) -> Result<()> {
 pub struct ReleaseCapacity<'info> {
     pub signer: Signer<'info>,
     #[account(mut)]
-    pub position: Account<'info, Position>,
-    /// CHECK: matched to the position. May already be closed, which only happens once it is final.
-    #[account(address = position.round)]
-    pub round: UncheckedAccount<'info>,
-    #[account(mut, seeds = [HOLDING_SEED, position.user.as_ref()], bump = holding.bump)]
+    pub call: Account<'info, Call>,
+    #[account(mut, seeds = [HOLDING_SEED, call.user.as_ref()], bump = holding.bump)]
     pub holding: Account<'info, Holding>,
-    /// The epoch a winning round counts in. Only needed for winners.
+    /// The epoch the call's hit counts in.
+    #[account(seeds = [EPOCH_SEED, &epoch.id.to_le_bytes()], bump = epoch.bump)]
     pub epoch: Option<Account<'info, BoostEpoch>>,
 }
 
-/// Frees what a position reserves once it can't earn boost: when its round is over and it didn't win, or its win's
-/// boost can no longer be claimed. Anyone can call it; the keeper does, so users don't have to.
+/// Frees what a call that hit reserves once its boost can no longer be claimed. Calls that didn't hit free theirs when
+/// settled. Anyone can call it; the keeper does, so users don't have to.
 pub fn release_capacity(ctx: Context<ReleaseCapacity>) -> Result<()> {
-    let position = &mut ctx.accounts.position;
-    require!(!position.capacity_released, WigError::AlreadyReleased);
-    if ctx.accounts.round.owner == &crate::ID {
-        let round = Round::try_deserialize(&mut &ctx.accounts.round.try_borrow_data()?[..])?;
-        require!(round.is_final(), WigError::WrongStatus);
-        if round.winning_side() == Some(position.side) {
-            let epoch = ctx.accounts.epoch.as_ref().ok_or(WigError::BoostPending)?;
-            require!(round.boost_epoch == Some(epoch.id), WigError::WrongEpochState);
-            let now = Clock::get()?.unix_timestamp;
-            let over = epoch.expired || now > epoch.claim_deadline || epoch.pot == 0 || epoch.total_weight == 0;
-            require!(epoch.funded && over, WigError::BoostPending);
-        }
+    let call = &mut ctx.accounts.call;
+    require!(!call.capacity_released, WigError::AlreadyReleased);
+    require!(call.is_final(), WigError::StillOpen);
+    if let Some(id) = call.boost_epoch {
+        let epoch = ctx.accounts.epoch.as_ref().ok_or(WigError::BoostPending)?;
+        require!(epoch.id == id, WigError::WrongEpochState);
+        let now = Clock::get()?.unix_timestamp;
+        let over = epoch.expired || now > epoch.claim_deadline || epoch.pot == 0 || epoch.total_weight == 0;
+        require!(epoch.funded && over, WigError::BoostPending);
     }
-    ctx.accounts.holding.release(position)
+    ctx.accounts.holding.release(call);
+    Ok(())
 }

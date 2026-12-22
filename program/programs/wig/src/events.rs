@@ -1,16 +1,24 @@
-use crate::state::{RoundStatus, Side};
+use crate::state::{CallStatus, Side};
 use anchor_lang::prelude::*;
 
 #[event]
-pub struct RoundCreated { pub round: Pubkey, pub mint: Pubkey, pub duration: i64, pub id: u64 }
+pub struct CallPlaced {
+    pub call: Pubkey,
+    pub user: Pubkey,
+    pub mint: Pubkey,
+    pub side: Side,
+    pub entry_price: u64,
+    pub target_price: u64,
+    pub deadline_ts: i64,
+    pub stake: u64,
+    pub at_risk: u64,
+    pub multiplier_bps: u32,
+    pub nonce: u64,
+}
 #[event]
-pub struct CallPlaced { pub round: Pubkey, pub user: Pubkey, pub side: Side, pub stake: u64, pub at_risk: u64 }
+pub struct CallSettled { pub call: Pubkey, pub user: Pubkey, pub status: CallStatus, pub paid: u64 }
 #[event]
-pub struct RoundLocked { pub round: Pubkey, pub start_price: u64 }
-#[event]
-pub struct RoundFinal { pub round: Pubkey, pub status: RoundStatus, pub end_price: u64 }
-#[event]
-pub struct Claimed { pub round: Pubkey, pub user: Pubkey, pub payout: u64, pub win_fee: u64 }
+pub struct SurplusSwept { pub amount: u64, pub reserve_target: u64 }
 /// `pot` is raw $WIG, as is `amount` in BoostClaimed.
 #[event]
 pub struct EpochFunded { pub epoch: u64, pub pot: u64 }

@@ -1,19 +1,14 @@
-use crate::state::{
-    BoostTier,
-    Category::{self, *},
-};
+use crate::state::{BoostTier, HouseParams};
 use anchor_lang::prelude::*;
 
 #[constant]
 pub const CONFIG_SEED: &[u8] = b"config";
 #[constant]
-pub const MARKET_SEED: &[u8] = b"market";
+pub const HOUSE_SEED: &[u8] = b"house";
 #[constant]
-pub const ROUND_SEED: &[u8] = b"round";
+pub const EXPOSURE_SEED: &[u8] = b"exposure";
 #[constant]
-pub const VAULT_SEED: &[u8] = b"vault";
-#[constant]
-pub const POSITION_SEED: &[u8] = b"position";
+pub const CALL_SEED: &[u8] = b"call";
 #[constant]
 pub const BOOST_VAULT_SEED: &[u8] = b"boost_vault";
 #[constant]
@@ -25,40 +20,53 @@ pub const BOOST_WIG_SEED: &[u8] = b"boost_wig";
 #[constant]
 pub const BOOST_CLAIM_SEED: &[u8] = b"boost_claim";
 
+/// Signed quotes start with this, so a signature over anything else can't pass for one.
+#[constant]
+pub const QUOTE_DOMAIN: &[u8] = b"wig:quote:v1";
+
 /// Token prices are USD scaled by 1e12. (Too big a literal for `#[constant]`.)
 pub const PRICE_SCALE: u64 = 1_000_000_000_000;
 /// `Config::wig_price` is lamports per whole $WIG, scaled by 1e6.
 #[constant]
 pub const WIG_PRICE_SCALE: u64 = 1_000_000;
+/// Multipliers are in basis points of 1x.
+#[constant]
+pub const MULTIPLIER_ONE: u32 = 10_000;
 
 pub const MINUTE: i64 = 60;
 pub const HOUR: i64 = 3_600;
 pub const DAY: i64 = 86_400;
+pub const WEEK: i64 = 7 * DAY;
 
-/// The expiries each kind of token gets, and the Up move at which winnings stop growing, in basis points: 10_000 is
-/// +100%. The matching Down move is the same distance in logs: -50% for +100%. These are the defaults for
-/// `Config::max_move_bps`, in the same order.
-pub const CAPS: [(Category, i64, u16); 10] = [
-    (New, 15 * MINUTE, 2_500),
-    (New, HOUR, 5_000),
-    (New, 4 * HOUR, 10_000),
-    (Established, HOUR, 2_000),
-    (Established, 4 * HOUR, 4_000),
-    (Established, DAY, 10_000),
-    (Majors, HOUR, 200),
-    (Majors, 4 * HOUR, 500),
-    (Majors, DAY, 1_000),
-    (Majors, 7 * DAY, 2_000),
-];
-/// A move factor of 1: the price moved as far as the cap, or further.
-pub const FACTOR_ONE: u64 = 1_000_000_000_000;
-/// Calls never stay open longer than this.
-pub const MAX_OPEN: i64 = HOUR;
+/// Deadlines a call can have.
+pub const DURATIONS: [i64; 6] = [HOUR, 2 * HOUR, 4 * HOUR, 6 * HOUR, 12 * HOUR, DAY];
 pub const RISK_STEP: u8 = 5;
+/// A quote is good for this long, at most.
+#[constant]
+pub const MAX_QUOTE_TTL: i64 = 60;
+
+pub const DEFAULT_HOUSE_PARAMS: HouseParams = HouseParams {
+    max_multiplier_bps: 15 * MULTIPLIER_ONE,
+    max_payout_bps: 100,
+    max_token_open_bps: 500,
+    max_total_open_bps: 3_000,
+    max_token_daily_bps: 300,
+    min_reserve: 100_000_000_000,
+    reserve_multiple_pct: 200,
+    surplus_share_bps: 5_000,
+    sweep_interval: WEEK,
+    min_hit_delay: 15 * MINUTE,
+    settle_grace: DAY,
+    paused: false,
+};
+/// The admin can't raise these past what was agreed.
+pub const MAX_MULTIPLIER_BPS: u32 = 50 * MULTIPLIER_ONE;
+pub const MAX_PAYOUT_BPS: u16 = 500;
+pub const MAX_TOTAL_OPEN_BPS: u16 = 5_000;
 
 /// Default limit on the value of boost one wallet can receive per epoch: 5 SOL. (Too big a literal for `#[constant]`.)
 pub const DEFAULT_MAX_BOOST_PER_EPOCH: u64 = 5_000_000_000;
-/// Boost on one win is worth at most half of that win.
+/// Boost on one call is worth at most half of its payout.
 pub const DEFAULT_MAX_BOOST_RATIO_BPS: u16 = 5_000;
 /// Boost multipliers by share of all $WIG held: 1.25x from 0.01%, 1.5x from 0.1%, 2x from 0.5%. Below that, 1x.
 pub const DEFAULT_BOOST_TIERS: [BoostTier; 3] = [
@@ -69,26 +77,19 @@ pub const DEFAULT_BOOST_TIERS: [BoostTier; 3] = [
 /// No tier can go above 2x.
 #[constant]
 pub const MAX_MULTIPLIER_PCT: u8 = 200;
-/// Share of a winner's winnings that goes to the boost vault, in basis points: 1%.
-#[constant]
-pub const DEFAULT_WIN_FEE_BPS: u16 = 100;
-/// The admin can't set it above 3%.
-#[constant]
-pub const MAX_WIN_FEE_BPS: u16 = 300;
 /// How long winners can claim boost after an epoch is funded.
 #[constant]
 pub const BOOST_CLAIM_WINDOW: i64 = 7 * DAY;
 
 #[cfg(not(feature = "short-rounds"))]
 mod timing {
-    pub const MIN_OPEN: i64 = 3 * super::MINUTE;
     pub const EPOCH_LENGTH: i64 = super::DAY;
+    /// An extra deadline allowed for local end-to-end runs.
     pub const EXTRA_DURATION: Option<i64> = None;
 }
 #[cfg(feature = "short-rounds")]
 mod timing {
-    pub const MIN_OPEN: i64 = 12;
     pub const EPOCH_LENGTH: i64 = 45;
-    pub const EXTRA_DURATION: Option<i64> = Some(15);
+    pub const EXTRA_DURATION: Option<i64> = Some(20);
 }
 pub use timing::*;
