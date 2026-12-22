@@ -5,6 +5,7 @@
   "scripts": {
     "build:program": "cd program && anchor build && node client/sync-idl.mjs",
     "build:short": "cd program && cargo build-sbf --manifest-path programs/wig/Cargo.toml --features short-rounds --sbf-out-dir target/short",
+    "build:devnet": "cd program && cargo build-sbf --manifest-path programs/wig/Cargo.toml --features devnet --sbf-out-dir target/devnet",
     "test:program": "pnpm --filter @wig/program test",
     "test:keeper": "pnpm --filter @wig/keeper typecheck && pnpm --filter @wig/keeper test",
     "test:e2e": "pnpm build:short && pnpm --filter @wig/keeper e2e"

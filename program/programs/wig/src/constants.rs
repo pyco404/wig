@@ -61,7 +61,11 @@ pub const DEFAULT_HOUSE_PARAMS: HouseParams = HouseParams {
 };
 /// The admin can't raise these past what was agreed.
 pub const MAX_MULTIPLIER_BPS: u32 = 50 * MULTIPLIER_ONE;
+#[cfg(not(feature = "devnet"))]
 pub const MAX_PAYOUT_BPS: u16 = 500;
+/// Devnet testing only: the admin may let one call pay up to 10% of the vault. Never in a mainnet build.
+#[cfg(feature = "devnet")]
+pub const MAX_PAYOUT_BPS: u16 = 1_000;
 pub const MAX_TOTAL_OPEN_BPS: u16 = 5_000;
 
 /// Default limit on the value of boost one wallet can receive per epoch: 5 SOL. (Too big a literal for `#[constant]`.)

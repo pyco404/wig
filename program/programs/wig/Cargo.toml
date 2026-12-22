@@ -21,6 +21,8 @@ custom-panic = []
 # Local end-to-end runs only: adds a 15s expiry and 45s epochs.
 # Never enable for a devnet or mainnet build.
 short-rounds = []
+# Devnet builds only (pnpm build:devnet): one call may pay up to 10% of the vault instead of 5%.
+devnet = []
 
 [dependencies]
 anchor-lang = { version = "0.32.1", features = ["init-if-needed"] }

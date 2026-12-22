@@ -280,9 +280,12 @@ describe("vault limits", () => {
     await expect(e.place(user)).rejects.toThrow("Paused");
     const p = e.house().params;
     await e.fails("Unauthorized", user, e.ix.updateHouse(user.publicKey, { ...p, paused: false }));
-    for (const bad of [{ maxMultiplierBps: 500_001 }, { maxMultiplierBps: 10_000 }, { maxPayoutBps: 0 }, { maxTotalOpenBps: 5_001 }, { maxTokenOpenBps: 50 }, { settleGrace: 60 }]) {
+    for (const bad of [{ maxMultiplierBps: 500_001 }, { maxMultiplierBps: 10_000 }, { maxPayoutBps: 0 }, { maxTotalOpenBps: 5_001 }, { maxTokenOpenBps: 50 }, { settleGrace: 60 },
+      // 10% per call is for the devnet build only (feature "devnet"); this build stops at 5%.
+      { maxPayoutBps: 1_000, maxTokenOpenBps: 1_000 }]) {
       await expect(e.setHouse({ ...bad, paused: false })).rejects.toThrow("InvalidParams");
     }
+    await e.setHouse({ maxPayoutBps: 500, maxTokenOpenBps: 500, paused: false });
   });
 });
 
