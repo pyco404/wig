@@ -48,6 +48,16 @@ pub enum WigError {
     InsufficientVault,
     #[msg("Pass the $WIG mint along with the holding")]
     MissingMint,
+    #[msg("Pass the user's holding account")]
+    MissingHolding,
+    #[msg("Open calls still use this holding")]
+    HoldingInUse,
+    #[msg("Boost capacity was already released")]
+    AlreadyReleased,
+    #[msg("Release the position's boost capacity first")]
+    ReleaseCapacityFirst,
+    #[msg("This win's boost can still be claimed")]
+    BoostPending,
     #[msg("You've reached the boost limit for this epoch")]
     BoostCapReached,
     #[msg("The win fee can be at most 3%")]

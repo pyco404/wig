@@ -176,12 +176,13 @@ pub struct RoundVault {}
 pub struct Position {
     pub round: Pubkey,
     pub user: Pubkey,
-    /// Boost multiplier in percent when the call was placed. A later rise doesn't count.
-    pub multiplier_pct: u8,
+    /// True once this position no longer reserves any of the wallet's $WIG. At a fixed offset for filtering.
+    pub capacity_released: bool,
     pub stake: u64,
     pub at_risk: u64,
-    /// Raw $WIG the wallet had held for 24 hours when the call was placed. Zero means no boost.
-    pub wig_held: u64,
+    /// Lamports of the wallet's $WIG value this position reserves. Up to its at-risk while the round runs, and up to
+    /// its gross win once a win is claimed. Zero means no boost.
+    pub eligible: u64,
     pub payout: u64,
     /// Raw $WIG.
     pub boost_paid: u64,
@@ -193,7 +194,9 @@ pub struct Position {
     pub claimed: bool,
     pub boost_claimed: bool,
     pub bump: u8,
-    /// Lamports won, before the win fee. Set at claim. Last, so calls from before it existed read as zero.
+    /// Boost multiplier in percent when the call was placed. A later rise doesn't count.
+    pub multiplier_pct: u8,
+    /// Lamports won, before the win fee. Set at claim.
     pub win: u64,
 }
 
@@ -204,7 +207,8 @@ pub struct Holding {
     pub user: Pubkey,
     /// Lowest raw $WIG balance over the last 24 hours, posted by the keeper.
     pub amount: u64,
-    pub reserved: [u8; 8],
+    /// Lamports of its value reserved by open calls and by wins whose boost is still to come.
+    pub capacity_used: u64,
     pub bump: u8,
 }
 

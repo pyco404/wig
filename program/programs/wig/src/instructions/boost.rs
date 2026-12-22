@@ -78,7 +78,7 @@ pub struct ClaimBoost<'info> {
     pub boost_vault: Box<Account<'info, BoostVault>>,
     #[account(mut, seeds = [EPOCH_SEED, &epoch.id.to_le_bytes()], bump = epoch.bump)]
     pub epoch: Box<Account<'info, BoostEpoch>>,
-    #[account(seeds = [HOLDING_SEED, user.key().as_ref()], bump = holding.bump)]
+    #[account(mut, seeds = [HOLDING_SEED, user.key().as_ref()], bump = holding.bump)]
     pub holding: Box<Account<'info, Holding>>,
     #[account(
         init_if_needed, payer = user, space = 8 + BoostClaim::INIT_SPACE,
@@ -94,8 +94,8 @@ pub struct ClaimBoost<'info> {
     pub system_program: Program<'info, System>,
 }
 
-/// Pays boost in $WIG to the user's wallet: the pot, shared by min(SOL won, value of $WIG held) times multiplier.
-/// The $WIG that counts is the lower of the 24h minimums at the call and now.
+/// Pays boost in $WIG to the user's wallet: the pot, shared by min(SOL won, value of $WIG it reserved) times multiplier.
+/// The reservation counts up to what the 24h minimum is worth now, and the multiplier is the lower of then and now.
 pub fn claim_boost(ctx: Context<ClaimBoost>) -> Result<()> {
     let now = Clock::get()?.unix_timestamp;
     let config = &ctx.accounts.config;
@@ -107,11 +107,11 @@ pub fn claim_boost(ctx: Context<ClaimBoost>) -> Result<()> {
     require!(epoch.funded, WigError::WrongEpochState);
     require!(now <= epoch.claim_deadline && !epoch.expired, WigError::BoostExpired);
 
-    let held = position.wig_held.min(ctx.accounts.holding.amount);
+    let holding = &ctx.accounts.holding;
     // Failing keeps the claim alive, so the user can hold $WIG for another 24 hours and retry before the deadline.
-    require!(held > 0 && epoch.total_weight > 0, WigError::NoBoost);
-    let eligible_win = position.win.min(wig_value(held, config.wig_price, config.wig_decimals)?);
-    let pct = position.multiplier_pct.min(multiplier(&config.boost_tiers, held, ctx.accounts.wig_mint.supply));
+    require!(!position.capacity_released && holding.amount > 0 && epoch.total_weight > 0, WigError::NoBoost);
+    let eligible_win = position.eligible.min(position.win).min(holding.value(config)?);
+    let pct = position.multiplier_pct.min(multiplier(&config.boost_tiers, holding.amount, ctx.accounts.wig_mint.supply));
     let weight = mul_div(eligible_win, pct as u64, 100)?;
     let share = mul_div(weight, epoch.pot, epoch.total_weight)?;
     require!(share > 0, WigError::NoBoost);
@@ -138,6 +138,7 @@ pub fn claim_boost(ctx: Context<ClaimBoost>) -> Result<()> {
     vault.reserved = sub(vault.reserved, share)?;
     position.boost_claimed = true;
     position.boost_paid = amount;
+    ctx.accounts.holding.release(position)?;
 
     let signer: &[&[&[u8]]] = &[&[CONFIG_SEED, &[config.bump]]];
     transfer_checked(

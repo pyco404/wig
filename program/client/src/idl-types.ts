@@ -88,6 +88,24 @@ export type Wig = {
           ]
         },
         {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
           "name": "round",
           "writable": true,
           "relations": [
@@ -140,6 +158,34 @@ export type Wig = {
                   108,
                   116
                 ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "holding",
+          "docs": [
+            "Needed while the position reserves $WIG."
+          ],
+          "writable": true,
+          "optional": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  111,
+                  108,
+                  100,
+                  105,
+                  110,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "user"
               }
             ]
           }
@@ -239,6 +285,7 @@ export type Wig = {
         },
         {
           "name": "holding",
+          "writable": true,
           "pda": {
             "seeds": [
               {
@@ -1331,6 +1378,7 @@ export type Wig = {
           "docs": [
             "Leave out to call without boost."
           ],
+          "writable": true,
           "optional": true,
           "pda": {
             "seeds": [
@@ -1383,6 +1431,65 @@ export type Wig = {
           "type": "u8"
         }
       ]
+    },
+    {
+      "name": "releaseCapacity",
+      "discriminator": [
+        26,
+        222,
+        230,
+        255,
+        18,
+        21,
+        204,
+        130
+      ],
+      "accounts": [
+        {
+          "name": "signer",
+          "signer": true
+        },
+        {
+          "name": "position",
+          "writable": true
+        },
+        {
+          "name": "round"
+        },
+        {
+          "name": "holding",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  104,
+                  111,
+                  108,
+                  100,
+                  105,
+                  110,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "position.user",
+                "account": "position"
+              }
+            ]
+          }
+        },
+        {
+          "name": "epoch",
+          "docs": [
+            "The epoch a winning round counts in. Only needed for winners."
+          ],
+          "optional": true
+        }
+      ],
+      "args": []
     },
     {
       "name": "setHolding",
@@ -2166,26 +2273,51 @@ export type Wig = {
     },
     {
       "code": 6023,
+      "name": "missingHolding",
+      "msg": "Pass the user's holding account"
+    },
+    {
+      "code": 6024,
+      "name": "holdingInUse",
+      "msg": "Open calls still use this holding"
+    },
+    {
+      "code": 6025,
+      "name": "alreadyReleased",
+      "msg": "Boost capacity was already released"
+    },
+    {
+      "code": 6026,
+      "name": "releaseCapacityFirst",
+      "msg": "Release the position's boost capacity first"
+    },
+    {
+      "code": 6027,
+      "name": "boostPending",
+      "msg": "This win's boost can still be claimed"
+    },
+    {
+      "code": 6028,
       "name": "boostCapReached",
       "msg": "You've reached the boost limit for this epoch"
     },
     {
-      "code": 6024,
+      "code": 6029,
       "name": "feeTooHigh",
       "msg": "The win fee can be at most 3%"
     },
     {
-      "code": 6025,
+      "code": 6030,
       "name": "invalidCap",
       "msg": "The move that wins the most must be set and above zero"
     },
     {
-      "code": 6026,
+      "code": 6031,
       "name": "invalidTiers",
       "msg": "Boost tiers must rise from above 0%, with multipliers from 1x to 2x"
     },
     {
-      "code": 6027,
+      "code": 6032,
       "name": "invalidBoostRatio",
       "msg": "The boost limit per win must be above zero"
     }
@@ -2595,13 +2727,11 @@ export type Wig = {
             "type": "u64"
           },
           {
-            "name": "reserved",
-            "type": {
-              "array": [
-                "u8",
-                8
-              ]
-            }
+            "name": "capacityUsed",
+            "docs": [
+              "Lamports of its value reserved by open calls and by wins whose boost is still to come."
+            ],
+            "type": "u64"
           },
           {
             "name": "bump",
@@ -2657,11 +2787,11 @@ export type Wig = {
             "type": "pubkey"
           },
           {
-            "name": "multiplierPct",
+            "name": "capacityReleased",
             "docs": [
-              "Boost multiplier in percent when the call was placed. A later rise doesn't count."
+              "True once this position no longer reserves any of the wallet's $WIG. At a fixed offset for filtering."
             ],
-            "type": "u8"
+            "type": "bool"
           },
           {
             "name": "stake",
@@ -2672,9 +2802,10 @@ export type Wig = {
             "type": "u64"
           },
           {
-            "name": "wigHeld",
+            "name": "eligible",
             "docs": [
-              "Raw $WIG the wallet had held for 24 hours when the call was placed. Zero means no boost."
+              "Lamports of the wallet's $WIG value this position reserves. Up to its at-risk while the round runs, and up to",
+              "its gross win once a win is claimed. Zero means no boost."
             ],
             "type": "u64"
           },
@@ -2727,9 +2858,16 @@ export type Wig = {
             "type": "u8"
           },
           {
+            "name": "multiplierPct",
+            "docs": [
+              "Boost multiplier in percent when the call was placed. A later rise doesn't count."
+            ],
+            "type": "u8"
+          },
+          {
             "name": "win",
             "docs": [
-              "Lamports won, before the win fee. Set at claim. Last, so calls from before it existed read as zero."
+              "Lamports won, before the win fee. Set at claim."
             ],
             "type": "u64"
           }

@@ -32,7 +32,7 @@ describe("boost", () => {
   it("shares the pot by SOL won, among winners who hold $WIG", async () => {
     const { e, winner, round } = await settled(5 * M);
     await e.depositBoost(4 * M);
-    expect(e.position(round, winner)).toMatchObject({ multiplierPct: 200, wigHeld: expect.anything(), win: expect.anything() });
+    expect(e.position(round, winner)).toMatchObject({ multiplierPct: 200, capacityReleased: false });
     // The gross win, before the 1% fee.
     expect(e.position(round, winner).win.toString()).toBe(sol(3).toString());
     expect(e.epoch(0).totalWin.toString()).toBe(sol(3).toString());
@@ -113,7 +113,7 @@ describe("boost", () => {
     e.setWig(u.publicKey, 100 * M);
     const round = await e.createRound();
     await e.call(u, round, "up", sol(1), 100);
-    expect(e.position(round, u).wigHeld.toNumber()).toBe(0);
+    expect(e.position(round, u).eligible.toNumber()).toBe(0);
     expect(e.round(round).upWeight.toNumber()).toBe(0);
   });
 

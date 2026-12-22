@@ -111,6 +111,8 @@ export class Env {
     await this.send(this.keeper, this.ix.setHolding(this.keeper.publicKey, user.publicKey, wig(whole)));
   }
   wig = (u: Keypair) => wigAta(this.wigMint, u.publicKey, TOKEN_PROGRAM_ID);
+  /** Lamports of a wallet's $WIG value reserved by its calls. */
+  capacity = (u: Keypair) => BigInt(this.holding(u).capacityUsed.toString());
   holding = (u: Keypair) => this.decode<anchor.IdlAccounts<Wig>["holding"]>("holding", pda.holding(u.publicKey));
   wigBalance = (k: PublicKey) => AccountLayout.decode(this.read(k)!.data).amount;
 
@@ -207,7 +209,7 @@ export class Env {
   /** Claims and returns what the wallet received, before the network fee. */
   async claim(user: Keypair, round: PublicKey): Promise<bigint> {
     const before = this.balance(user.publicKey);
-    await this.send(user, this.ix.claim(user.publicKey, round));
+    await this.send(user, this.ix.claim(user.publicKey, round, this.exists(pda.holding(user.publicKey))));
     return this.balance(user.publicKey) - before + FEE;
   }
   async claimBoost(user: Keypair, round: PublicKey, epoch: number): Promise<bigint> {

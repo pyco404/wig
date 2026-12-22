@@ -164,6 +164,11 @@ export function instructions(program: WigProgram) {
       }).instruction(),
     closeHolding: (keeper: PublicKey, user: PublicKey) =>
       m.closeHolding().accountsStrict({ keeper, config, holding: pda.holding(user) }).instruction(),
+    /** `epoch`: the one the round counts in, for a winning position. */
+    releaseCapacity: (signer: PublicKey, round: PublicKey, user: PublicKey, epoch: number | null) =>
+      m.releaseCapacity().accountsStrict({
+        signer, position: pda.position(round, user), round, holding: pda.holding(user), epoch: epoch === null ? null : pda.epoch(epoch),
+      }).instruction(),
     setWigPrice: (keeper: PublicKey, price: bigint) =>
       m.setWigPrice(lamports(price)).accountsStrict({ keeper, config }).instruction(),
     /** `payer` puts up the round's rent and gets it back when the round closes. Both must sign. */
@@ -192,9 +197,11 @@ export function instructions(program: WigProgram) {
       }).instruction(),
     cancelRound: (signer: PublicKey, r: Ref) =>
       m.cancelRound().accountsStrict({ signer, market: pda.market(r.mint, r.duration), round: r.key }).instruction(),
-    claim: (user: PublicKey, round: PublicKey) =>
+    /** `hasHolding`: whether the user has a holding account. Needed while the position reserves $WIG. */
+    claim: (user: PublicKey, round: PublicKey, hasHolding: boolean) =>
       m.claim().accountsStrict({
-        user, round, vault: pda.vault(round), position: pda.position(round, user), boostVault,
+        user, round, vault: pda.vault(round), position: pda.position(round, user), boostVault, config,
+        holding: hasHolding ? pda.holding(user) : null,
       }).instruction(),
     closeRound: (keeper: PublicKey, round: PublicKey, rentPayer: PublicKey) =>
       m.closeRound().accountsStrict({ keeper, config, round, vault: pda.vault(round), rentPayer }).instruction(),
@@ -281,6 +288,8 @@ export const roundFilters = {
   status: (s: StatusName) => ({ memcmp: { offset: 40, bytes: B58.encode(Buffer.from([STATUS_ORDER.indexOf(s)])) } }),
 };
 export const positionFilters = {
+  /** Positions still reserving $WIG. */
+  reserving: () => ({ memcmp: { offset: 72, bytes: B58.encode(Buffer.from([0])) } }),
   round: (round: PublicKey) => ({ memcmp: { offset: 8, bytes: round.toBase58() } }),
   user: (user: PublicKey) => ({ memcmp: { offset: 40, bytes: user.toBase58() } }),
 };

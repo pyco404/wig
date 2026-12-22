@@ -47,6 +47,9 @@ pub mod wig {
             max_boost_ratio_bps,
         )
     }
+    pub fn release_capacity(ctx: Context<ReleaseCapacity>) -> Result<()> {
+        instructions::release_capacity(ctx)
+    }
     pub fn upgrade_config(ctx: Context<UpgradeConfig>) -> Result<()> {
         instructions::upgrade_config(ctx)
     }

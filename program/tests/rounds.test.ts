@@ -219,7 +219,7 @@ describe("settlement", () => {
     await e.fails("InvalidPrice", e.keeper, e.ix.lockRound(e.keeper.publicKey, e.ref(round), 0n));
     await e.lock(round, 100n);
     await e.fails("TooEarly", e.keeper, e.ix.settleRound(e.keeper.publicKey, round, 0, 1n));
-    await e.fails("WrongStatus", a, e.ix.claim(a.publicKey, round));
+    await e.fails("WrongStatus", a, e.ix.claim(a.publicKey, round, false));
     e.setTime(e.round(round).endTs.toNumber());
     await e.fails("Unauthorized", a, e.ix.settleRound(a.publicKey, round, 0, 1n));
     await e.settle(round, 150n);
@@ -395,9 +395,9 @@ describe("claims", () => {
     await e.lock(round, 100n);
     await e.settle(round, 150n);
     await e.claim(a, round);
-    await e.fails("AlreadyClaimed", a, e.ix.claim(a.publicKey, round));
+    await e.fails("AlreadyClaimed", a, e.ix.claim(a.publicKey, round, false));
     await e.claim(c, round);
-    await e.fails("AlreadyClaimed", c, e.ix.claim(c.publicKey, round));
+    await e.fails("AlreadyClaimed", c, e.ix.claim(c.publicKey, round, false));
   });
 
   it("cannot claim someone else's position", async () => {
@@ -406,7 +406,7 @@ describe("claims", () => {
     await e.settle(round, 150n);
     const ix = await e.program.methods.claim().accountsStrict({
       user: b.publicKey, round, vault: pda.vault(round), position: pda.position(round, a.publicKey),
-      boostVault: pda.boostVault(),
+      boostVault: pda.boostVault(), config: pda.config(), holding: null,
     }).instruction();
     await expect(e.send(b, ix)).rejects.toThrow("Unauthorized");
   });
@@ -589,7 +589,7 @@ describe("closing accounts", () => {
     await e.fails("ClaimPayoutFirst", a, e.ix.closePosition(a.publicKey, round));
     await e.claim(a, round);
     await e.send(a, e.ix.closePosition(a.publicKey, round));
-    await e.fails("AccountNotInitialized", a, e.ix.claim(a.publicKey, round));
+    await e.fails("AccountNotInitialized", a, e.ix.claim(a.publicKey, round, false));
   });
 
   it("lamports sent straight to a round vault don't change payouts", async () => {
