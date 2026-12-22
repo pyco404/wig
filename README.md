@@ -138,7 +138,7 @@ Stop the keeper, run step 3 again, then `setup`, which only adds what's missing 
 | `MIN_AGE_MINUTES`, `MAX_AGE_DAYS` | `30`, `30` | Ages that count as new. Anything older can only be established |
 | `ESTABLISHED_MIN_LIQUIDITY_USD`, `ESTABLISHED_MIN_VOLUME_USD` | `500000`, `250000` | What an established token needs. Volume is over 24 hours |
 | `TWAP_WINDOW_SECONDS`, `SAMPLE_SECONDS` | `300`, `10` | Longest TWAP window and shortest sampling interval. Both scale with the expiry |
-| `WATCH_SECONDS` | `30` | How often a running round's token is checked between deadlines, to notice one that dies |
+| `WATCH_SECONDS`, `FALLING_SECONDS` | `10`, `5` | How often a running round's token is checked between deadlines, and once it's down more than 50% |
 | `MAX_SOURCE_DEVIATION` | `0.10` | Drop a sample if its two price sources differ by more than this |
 | `HOLD_WINDOW_SECONDS`, `SNAPSHOT_SECONDS` | `86400`, `3600` | Window for the minimum $WIG balance, and how often balances are read |
 | `MIN_HOLDING_SOL` | `0.05` | 24h minimum a wallet needs before the keeper pays about 0.0014 SOL rent for its holding account |
@@ -177,7 +177,7 @@ Rules the original spec left open:
 - **TWAP:** 15m rounds average the last 2 minutes, sampled every 10 seconds. The rest average 5 minutes, sampled every 20 seconds for 1h and every 30 from 4h up.
 - **Launchpads:** go by the program and platform wallet that created the token, then Jupiter's label, then the address ending. Unknown ones show as Other.
 - **Rolling rounds:** when a round locks, the keeper opens the next one in the same transaction. Several rounds per token and expiry can be live, but only one takes calls.
-- **Boost weight:** `min(gross win, value of $WIG held) × multiplier`. The epoch's pot is split by weight; losers and refunds get none. $WIG held is the lowest balance over the last 24 hours, from snapshots taken about hourly at random moments. The lower of its value at the call and at the claim counts, and nothing is locked.
+- **Boost weight:** `min(gross win, value of $WIG held) × multiplier`. The epoch's pot is split by weight; losers and refunds get none. $WIG held is the lowest balance over the last 24 hours, from snapshots taken about hourly at random moments. It counts once across a wallet's calls: each open call reserves up to its at-risk of what's free, and a claimed win swaps that for up to what it won, until its boost is claimed or expires. Losing and refunded calls are released by the keeper, or anyone, once the round ends. The reservation counts up to what the 24h low is worth when the boost is claimed, and nothing is locked.
 - **Boost multiplier:** 1x, or 1.25x from 0.01% of all $WIG, 1.5x from 0.1% and 2x from 0.5%. The admin can change the tiers (`Config.boost_tiers`), but never above 2x.
 - **What the pot is divided by:** at settle the program adds up what winners holding $WIG won, times their multipliers. Wins above the value of someone's $WIG are only known when they claim, so their share isn't given to others; it rolls over when the epoch expires. If no winner holds $WIG, the whole pot rolls over at once. `BoostEpoch.total_win` also records what all winners won.
 - **Boost epoch:** a round counts in the epoch it settles in. Winners have 7 days to claim after funding. Boost is paid in $WIG to the wallet, worth up to 50% of the SOL that position won before the fee (`Config.max_boost_ratio_bps`) and up to 5 SOL per wallet per epoch (`Config.max_boost_per_epoch`), both at the $WIG price when claimed. Anything above either limit is freed at the claim and joins the next pot.
@@ -185,7 +185,7 @@ Rules the original spec left open:
 - **Fee swaps:** at most 1% slippage and 1% price impact each. A swap that fails twice leaves its SOL for the next epoch.
 - **Late keeper:** once a lock or settle is late by 1 hour or the round's duration, whichever is longer, anyone can cancel the round and everyone gets a full refund.
 - **Prices:** two sources must agree within 10%, or the sample is dropped. Tokens settle on Jupiter's price, or their bonding curve's if Jupiter has none, checked against their deepest DexScreener pool. Majors settle on Pyth's price, checked against Jupiter. A TWAP needs a third of its samples and no gap over half the window. Without one, the round ends in a refund, unless its token died.
-- **Dead tokens:** while a round runs, the keeper also checks its token every 30 seconds. If the end price is missing and the last three prices were all more than 90% below the start, the round settles at their average, so Down wins in full. The keeper first waits one more TWAP window, and refunds if the price has come back above that. While a pool drains its two sources often disagree; that counts as a collapse only if both are down more than 90%. If the price disappears without having fallen that far first, everyone is refunded.
+- **Dead tokens:** while a round runs, the keeper also checks its token every 10 seconds, and every 5 once it is down more than 50%. If the end price is missing and the last two prices were both more than 90% below the start, the round settles at their average, so Down wins in full. The keeper first waits one more TWAP window, and refunds if the price has come back above that. While a pool drains its two sources often disagree; that counts as a collapse only if both are down more than 90%. If the price disappears without having fallen that far first, everyone is refunded.
 - **App-created wallets:** Privy holds the key material and shows its own confirmation and export screens. The app never sees the key.
 - **Rounding dust:** each claim sends what it rounded off to the boost vault as SOL. The distributor collects it with the round fees.
 
@@ -195,7 +195,6 @@ To replace the keeper's prices with an oracle, add a `PriceSource` variant and h
 
 - **The keeper is trusted.** Whoever holds its key decides prices, and so who wins. It also decides how much $WIG counts for each wallet.
 - **Snapshots have gaps.** $WIG sold and bought back between two snapshots still counts, and a sale takes up to about 90 minutes to lower what a wallet's $WIG counts for.
-- **$WIG counts once per winning call.** Someone who wins ten rounds in an epoch has each win counted up to the full value of their $WIG. The 5 SOL limit per wallet and epoch still applies.
 - **Boost can be farmed.** Someone calling both sides from two wallets loses at most the 1% win fee, and can earn boost worth up to 50% of the win, within the 5 SOL limit per wallet and epoch.
 - **The accounts service isn't in use.** `keeper/src/accounts` (practice calls, notifications, referrals) is unfinished and untested.
 - **Leaderboard history is limited.** It reads live accounts, so it misses positions whose owners closed them to recover rent.
