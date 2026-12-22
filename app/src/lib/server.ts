@@ -35,3 +35,12 @@ export async function getJson<T>(url: string, headers: Record<string, string> = 
 }
 
 export const isMint = (s: string) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s);
+
+/** The keeper's API. It runs elsewhere in production, so every request carries KEEPER_API_TOKEN. */
+export function keeperFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const base = process.env.KEEPER_API_URL ?? "http://127.0.0.1:8787";
+  const token = process.env.KEEPER_API_TOKEN;
+  const headers = new Headers(init.headers);
+  if (token) headers.set("authorization", `Bearer ${token}`);
+  return fetch(`${base.replace(/\/$/, "")}${path}`, { cache: "no-store", ...init, headers });
+}

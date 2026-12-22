@@ -1,0 +1,15 @@
+**/node_modules
+**/.next
+**/target
+**/*.db
+**/*.db-*
+**/*.log
+**/.env
+**/.env.*
+keys
+note.txt
+app/*
+!app/package.json
+program/*
+!program/package.json
+!program/client

@@ -9,6 +9,7 @@ import { pacedFetch } from "./http";
 import { Keeper } from "./keeper";
 import { LiveMarket } from "./market";
 import { OddsStore } from "./odds-store";
+import { seedIfEmpty } from "./odds-seed";
 import { FundingFlags, RpcHolders, RpcTradeHistory } from "./screen";
 import { TokenStore } from "./tokens";
 import { SampleStore } from "./twap";
@@ -23,6 +24,8 @@ if (!onChain.keeper.equals(chain.signer.publicKey)) {
 const tokens = new TokenStore(config.dbPath);
 const samples = new SampleStore(config.dbPath);
 const odds = new OddsStore(config.dbPath);
+const seeded = seedIfEmpty(odds, Math.floor(Date.now() / 1000));
+if (seeded) console.log(`Built the first odds table from ${seeded} outcomes in backtest/outcomes.csv.gz`);
 if (!odds.table()) console.log("No odds table yet, so no quotes: run `pnpm seed-odds` once.");
 const funding = new FundingFlags(config.dbPath, (user) => chain.firstFunder(user));
 const keeper = new Keeper({
@@ -35,5 +38,7 @@ const keeper = new Keeper({
   trades: new RpcTradeHistory(),
 }, config);
 console.log(`Keeper ${chain.signer.publicKey} on ${config.rpcUrl}`);
-serveApi({ tokens, odds, funding, chain, keeper }, config.apiPort, config.apiHost);
+if (!["127.0.0.1", "localhost", "::1"].includes(config.apiHost) && !config.apiToken)
+  throw new Error(`API_HOST is ${config.apiHost}: set KEEPER_API_TOKEN so only the app can use the API.`);
+serveApi({ tokens, odds, funding, chain, keeper }, config.apiPort, config.apiHost, config.apiToken);
 await keeper.run();

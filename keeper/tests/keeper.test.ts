@@ -15,7 +15,7 @@ import { readMint } from "../src/mainnet";
 import { MAJORS, readPyth } from "../src/majors";
 import { deepestPool } from "../src/market";
 import { TokenStore, toPublic, type TokenRow } from "../src/tokens";
-import { readCall } from "../src/api";
+import { readCall, serveApi } from "../src/api";
 import { OddsStore } from "../src/odds-store";
 import { PriceHistory } from "../src/history";
 import type { Outcome } from "../src/odds";
@@ -275,6 +275,20 @@ describe("token store and API", () => {
     for (const bad of [{ mint: "x" }, { hours: 3 }, { hours: 48 }, { side: "sideways" }, { target: 0 }, { target: -1 }, { target: "abc" }, { target: 1e10 },
       { stake: "-1" }, { stake: "1.5" }, { risk: 101 }, { risk: 7 }, { risk: "abc" }]) {
       expect(() => readCall({ ...good, ...bad })).toThrow();
+    }
+  });
+  it("needs the token for everything but the health check, once one is set", async () => {
+    const tokens = new TokenStore(":memory:");
+    const server = serveApi({ tokens, odds: null as never, funding: null as never, chain: null as never, keeper: null as never }, 0, "127.0.0.1", "s3cret");
+    await new Promise((r) => server.once("listening", r));
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    try {
+      expect((await fetch(`${base}/health`)).status).toBe(200);
+      expect((await fetch(`${base}/tokens`)).status).toBe(401);
+      expect((await fetch(`${base}/tokens`, { headers: { authorization: "Bearer wrong!" } })).status).toBe(401);
+      expect(await (await fetch(`${base}/tokens`, { headers: { authorization: "Bearer s3cret" } })).json()).toEqual([]);
+    } finally {
+      server.close();
     }
   });
 });

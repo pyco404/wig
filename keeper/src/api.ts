@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import { PublicKey } from "@solana/web3.js";
 import { DEADLINE_HOURS, PRICE_SCALE } from "@wig/client";
@@ -54,8 +55,17 @@ const sol = (v: { toString(): string } | bigint) => Number(v.toString()) / 1e9;
  * GET /calls?user=: a wallet's settled calls, including ones closed on chain.
  * GET /analytics?days=: settled calls by deadline.
  * GET /flags: wallets first funded by the same wallet, for review.
+ * GET /health: 200 while the API runs. The only route open without `token`.
+ *
+ * With `token` set, every other request needs `authorization: Bearer <token>`: the app sends it from its server.
  */
-export function serveApi(deps: { tokens: TokenStore; odds: OddsStore; funding: FundingFlags; chain: Chain; keeper: Pick<Keeper, "check" | "odds" | "quote" | "price"> }, port: number, host: string) {
+export function serveApi(deps: { tokens: TokenStore; odds: OddsStore; funding: FundingFlags; chain: Chain; keeper: Pick<Keeper, "check" | "odds" | "quote" | "price"> }, port: number, host: string, token: string | null = null) {
+  const expected = token ? Buffer.from(`Bearer ${token}`) : null;
+  const allowed = (req: IncomingMessage) => {
+    if (!expected) return true;
+    const got = Buffer.from(req.headers.authorization ?? "");
+    return got.length === expected.length && timingSafeEqual(got, expected);
+  };
   const { tokens, odds, funding, chain, keeper } = deps;
   const days = (url: URL) => {
     const d = Number(url.searchParams.get("days") ?? 0);
@@ -70,6 +80,8 @@ export function serveApi(deps: { tokens: TokenStore; odds: OddsStore; funding: F
     };
     try {
       const route = `${req.method} ${url.pathname}`;
+      if (route === "GET /health") return reply(200, { ok: true });
+      if (!allowed(req)) return reply(401, { error: "Unauthorized" });
       if (route === "GET /tokens") return reply(200, [...tokens.all().values()].map(toPublic));
       if (route === "GET /check") {
         const v = await keeper.check(key(url.searchParams.get("mint")).toBase58());

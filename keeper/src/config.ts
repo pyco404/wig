@@ -23,6 +23,8 @@ export const config = {
   mainnetPerSecond: num("MAINNET_REQUESTS_PER_SECOND", 4),
   apiPort: num("API_PORT", 8787),
   apiHost: str("API_HOST", "127.0.0.1"),
+  /** Needed whenever the API listens beyond this machine: the app sends it as a bearer token. */
+  apiToken: process.env.KEEPER_API_TOKEN || null,
   wigPriceMint: process.env.WIG_PRICE_MINT || null,
   wigPriceSol: num("WIG_PRICE_SOL", 0),
   /** Tokens whose prices are always recorded, for odds: the busiest of each kind over 24 hours, plus majors. */
@@ -90,8 +92,10 @@ export const config = {
   jupiterApiKey: process.env.JUPITER_API_KEY || null,
 };
 
+/** A keypair from a file, or from the file's contents (a JSON byte array), as hosts keep secrets in variables. */
 export function loadKeypair(path = str("KEEPER_KEYPAIR")): Keypair {
-  return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(path, "utf8"))));
+  const text = path.trim().startsWith("[") ? path : readFileSync(path, "utf8");
+  return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(text)));
 }
 
 /** The MVP must never touch mainnet with a signer. */

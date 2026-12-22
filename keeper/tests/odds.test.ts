@@ -1,4 +1,5 @@
 import { verify, createPublicKey } from "node:crypto";
+import { rmSync } from "node:fs";
 import { Keypair } from "@solana/web3.js";
 import { decodeQuote, MULTIPLIER_ONE, PRICE_SCALE } from "@wig/client";
 import { describe, expect, it } from "vitest";
@@ -6,6 +7,7 @@ import { practicePayout } from "../src/accounts/service";
 import { PriceHistory } from "../src/history";
 import { buildTable, DEADLINES, type Outcome, type Tier, outcomesFrom, pumpCost, quote, RULES, type Table, youngOutcomesFrom, zOf, zRange } from "../src/odds";
 import { OddsStore } from "../src/odds-store";
+import { readSeed, SEED_FILE, seedIfEmpty, writeSeed } from "../src/odds-seed";
 import { callRoom, type Market, oddsFor, payoutRoom, priceCall, pumpLimit, type Room, signQuote, targetAt, targetRange } from "../src/quotes";
 import { changedMints, FundingFlags, screen } from "../src/screen";
 import { collapseTime, DEFAULT_RULES, judge, longestGap } from "../src/settle";
@@ -305,6 +307,17 @@ describe("odds store", () => {
     ]);
     expect(s.calibration()).toEqual({ calls: 3, shown: 0.2, hits: 1 });
     expect(s.results("b").map((r) => r.status).sort()).toEqual(["miss", "void"]);
+  });
+  it("seeds a fresh keeper from the committed outcomes, once", () => {
+    const s = new OddsStore(":memory:");
+    expect(seedIfEmpty(s, 1000, SEED_FILE)).toBeGreaterThan(200_000);
+    expect(Object.keys(s.table()!.points).some((k) => k.startsWith("young|"))).toBe(true);
+    expect(seedIfEmpty(s, 2000, SEED_FILE)).toBe(0);
+    const path = `${process.env.TMPDIR ?? "/tmp"}/wig-seed-${process.pid}.csv.gz`;
+    const rows = [{ token: "b", dir: "up" as const, hours: 4, open: 3600, tier: "young" as Tier, reach: 1.23456 }, { token: "a", dir: "down" as const, hours: 1, open: 7200, tier: "majors" as Tier, reach: 0.5 }];
+    writeSeed(rows, path);
+    expect(readSeed(path)).toEqual([{ ...rows[0], reach: 1.2346 }, rows[1]]);
+    rmSync(path);
   });
   it("keeps young-token quotes and results apart", () => {
     const s = new OddsStore(":memory:");

@@ -1,4 +1,4 @@
-import { cached, getJson, isMint } from "@/lib/server";
+import { cached, getJson, isMint, keeperFetch } from "@/lib/server";
 import type { Category, Launchpad, Token } from "@/lib/types";
 
 type JupiterToken = {
@@ -9,7 +9,6 @@ type JupiterToken = {
 type KeeperToken = {
   mint: string; liquidity_usd: number | null; category: Category; launchpad: Launchpad | null; quote_asset: Token["quote"];
 };
-const KEEPER = process.env.KEEPER_API_URL ?? "http://127.0.0.1:8787";
 /** Must match the keeper's CALL_MIN_LIQUIDITY_USD, which decides what can be called. This only decides what's listed. */
 const FLOOR = Number(process.env.MIN_LIQUIDITY_USD || 20000);
 /** The keeper decides categories. This is the same age limit, for when it can't be reached. */
@@ -18,7 +17,7 @@ const NEW_SECONDS = 30 * 86400;
 /** What the keeper measured. Empty when it can't be reached, so the list still works. */
 const measured = () =>
   cached("keeper-tokens", 15, async () => {
-    const res = await fetch(`${KEEPER}/tokens`, { cache: "no-store", signal: AbortSignal.timeout(3000) }).catch(() => null);
+    const res = await keeperFetch("/tokens", { signal: AbortSignal.timeout(3000) }).catch(() => null);
     return new Map(res?.ok ? ((await res.json()) as KeeperToken[]).map((t) => [t.mint, t]) : []);
   });
 
