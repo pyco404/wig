@@ -16,7 +16,8 @@ function AllTokens() {
   const [filter, setFilter] = useFilter();
   return (
     <main className="mx-auto max-w-[1100px] p-4">
-      <TokenList {...useTokenList()} full filter={filter} onFilter={setFilter} selected={picked} onSelect={(mint) => { pick(mint); router.push(callPage()); }} />
+      <TokenList {...useTokenList()} full filter={filter} onFilter={setFilter} selected={picked}
+        onSelect={(mint) => { pick(mint); router.push(callPage()); }} onCall={(mint) => { pick(mint); router.push(callPage()); }} />
     </main>
   );
 }

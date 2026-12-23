@@ -4,6 +4,7 @@ import type { Category, Launchpad, Token } from "@/lib/types";
 type JupiterToken = {
   id: string; symbol: string; name: string; icon?: string; usdPrice?: number; liquidity?: number;
   firstPool?: { createdAt: string }; stats24h?: { priceChange?: number; buyVolume?: number; sellVolume?: number };
+  stats1h?: { buyVolume?: number; sellVolume?: number }; mcap?: number; fdv?: number;
 };
 
 type KeeperToken = {
@@ -11,8 +12,11 @@ type KeeperToken = {
 };
 /** Must match the keeper's CALL_MIN_LIQUIDITY_USD, which decides what can be called. This only decides what's listed. */
 const FLOOR = Number(process.env.MIN_LIQUIDITY_USD || 20000);
-/** The keeper decides categories. This is the same age limit, for when it can't be reached. */
-const NEW_SECONDS = 30 * 86400;
+/** Must match the keeper's MIN_MARKET_CAP_USD: calls need tokens worth this much (price × supply). Majors are exempt. */
+const MIN_MCAP = Number(process.env.MIN_MARKET_CAP_USD || 100000);
+const worth = (t: Pick<Token, "mcap">) => (t.mcap ?? Infinity) >= MIN_MCAP;
+/** New launches are up to 15 days old, as the keeper counts them. Used when it can't be reached; the app sorts by age too. */
+const NEW_SECONDS = 15 * 86400;
 
 /** What the keeper measured. Empty when it can't be reached, so the list still works. */
 const measured = () =>
@@ -35,9 +39,11 @@ export async function GET(req: Request) {
         mint: t.id, symbol: t.symbol, name: t.name, icon: t.icon ?? null, price: t.usdPrice ?? null,
         liquidity: t.liquidity ?? null, change24h: t.stats24h?.priceChange ?? null,
         createdAt: t.firstPool ? Date.parse(t.firstPool.createdAt) / 1000 : null,
-        liquid: (t.liquidity ?? 0) >= FLOOR,
+        liquid: (t.liquidity ?? 0) >= FLOOR && worth({ mcap: t.mcap ?? t.fdv ?? null }),
         category: t.firstPool && Date.now() - Date.parse(t.firstPool.createdAt) > NEW_SECONDS * 1000 ? "established" : "new",
         volume24h: (t.stats24h?.buyVolume ?? 0) + (t.stats24h?.sellVolume ?? 0),
+        volume1h: (t.stats1h?.buyVolume ?? 0) + (t.stats1h?.sellVolume ?? 0),
+        mcap: t.mcap ?? t.fdv ?? null,
         launchpad: null, quote: null,
       }));
     });
@@ -45,7 +51,8 @@ export async function GET(req: Request) {
     return Response.json(tokens.map((t) => {
       const k = keeper.get(t.mint);
       if (!k) return t;
-      return { ...t, category: k.category, launchpad: k.launchpad, quote: k.quote_asset, liquidity: k.liquidity_usd ?? t.liquidity, liquid: k.category === "majors" || (k.liquidity_usd ?? 0) >= FLOOR };
+      return { ...t, category: k.category, launchpad: k.launchpad, quote: k.quote_asset, liquidity: k.liquidity_usd ?? t.liquidity,
+        liquid: k.category === "majors" || ((k.liquidity_usd ?? 0) >= FLOOR && worth(t)) };
     }));
   } catch (e) {
     return Response.json({ error: (e as Error).message }, { status: 502 });

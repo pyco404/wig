@@ -4,7 +4,7 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "wig.fun · Where's It Going?",
     short_name: "wig.fun",
-    description: "Call Up or Down on new meme tokens. You only lose what you put at risk.",
+    description: "Call where new Solana launches are going. You only lose what you put at risk.",
     start_url: "/",
     display: "standalone",
     background_color: "#0E0F12",

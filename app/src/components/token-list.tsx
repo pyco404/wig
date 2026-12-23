@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useId, useMemo, useState } from "react";
 import { age, compactUsd, pct } from "@/lib/format";
-import { type Filter, launchpads, matching, TABS, tokensPage } from "@/lib/tabs";
+import { type Filter, launchpads, matching, SORTS, TABS, tokensPage } from "@/lib/tabs";
 import type { Token } from "@/lib/types";
 import { Avatar, Empty, PadIcon } from "./ui";
 
@@ -11,9 +11,11 @@ export const isMint = (s: string) => /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s);
 /** Rows shown on the Call page below 1280px, where the list sits above the token. */
 const TOP = 5;
 
-export function TokenList({ mints, tokens, selected, onSelect, loading, failed, onClose, full, filter, onFilter, className = "" }: {
+export function TokenList({ mints, tokens, selected, onSelect, onCall, loading, failed, onClose, full, filter, onFilter, className = "" }: {
   mints: string[]; tokens?: Map<string, Token>; selected: string | null;
   onSelect: (mint: string) => void; loading: boolean; failed: boolean; className?: string;
+  /** Adds a "Call it" button to each row, which picks the token and opens the call slip. */
+  onCall?: (mint: string) => void;
   /** Set in the search dialog: fills it and adds a close button. */
   onClose?: () => void;
   /** Shows every row without scrolling inside, for the page of all tokens. */
@@ -46,7 +48,7 @@ export function TokenList({ mints, tokens, selected, onSelect, loading, failed, 
   return (
     <section aria-labelledby={title} className={`flex min-w-0 flex-col p-3 ${onClose ? "h-full" : full ? "panel" : "panel xl:max-h-[calc(100vh-2rem)]"} ${className}`}>
       <div className="flex items-center justify-between px-1 pb-3">
-        <h2 id={title} className="text-lg font-bold">{onClose ? "Search" : full ? "All tokens" : "Tokens"}</h2>
+        <h2 id={title} className="text-lg font-bold">{onClose ? "Search" : !filter || filter.tab === "new" ? "New launches" : "More tokens"}</h2>
         {onClose && <button onClick={onClose} aria-label="Close" className="btn -my-1.5 text-muted hover:text-ink">✕</button>}
       </div>
       <input type="search" value={query} onChange={(e) => change(e.target.value)} aria-label="Search tokens or paste a mint"
@@ -57,12 +59,22 @@ export function TokenList({ mints, tokens, selected, onSelect, loading, failed, 
           {TABS.map(({ id, label }) => {
             const active = !q && id === filter?.tab;
             return (
-              <button key={id} onClick={() => choose({ tab: id, launchpad: null })} aria-pressed={active}
+              <button key={id} onClick={() => choose({ tab: id, launchpad: null, sort: filter?.sort ?? "newest" })} aria-pressed={active}
                 className={`-mb-px min-h-11 flex-auto border-b-2 px-1 text-sm font-medium transition-colors ${active ? "border-accent text-ink" : "border-transparent text-muted hover:text-ink"}`}>
                 {label}
               </button>
             );
           })}
+        </div>
+      )}
+      {filter?.tab === "new" && !q && (
+        <div role="group" aria-label="Order" className="mb-2 flex gap-1 rounded-[10px] bg-bg p-1">
+          {SORTS.map(({ id, label }) => (
+            <button key={id} onClick={() => onFilter?.({ ...filter, sort: id })} aria-pressed={filter.sort === id}
+              className={`min-h-9 flex-1 rounded-lg text-sm font-medium transition-colors ${filter.sort === id ? "bg-panel text-ink" : "text-muted hover:text-ink"}`}>
+              {label}{id === "hottest" && <span className="sr-only"> (most traded in the last hour)</span>}
+            </button>
+          ))}
         </div>
       )}
       {/* One launchpad leaves nothing to choose. Phones scroll the row sideways, the narrow sidebar wraps it. */}
@@ -83,38 +95,45 @@ export function TokenList({ mints, tokens, selected, onSelect, loading, failed, 
         {!loading && rows.map((mint, i) => {
           const t = tokens?.get(mint);
           const change24h = t?.change24h ?? 0;
+          const major = t?.category === "majors";
+          const symbol = t ? `$${t.symbol.replace(/^\$/, "")}` : `${mint.slice(0, 6)}…`;
           return (
-            <li key={mint} className={!onClose && !full && i >= TOP ? "max-xl:hidden" : ""}>
+            <li key={mint} className={`flex items-center gap-1 rounded-[10px] border pr-1.5 ${mint === selected ? "border-accent" : "border-transparent hover:border-line"} ${!onClose && !full && i >= TOP ? "max-xl:hidden" : ""}`}>
               <button onClick={() => onSelect(mint)} aria-pressed={mint === selected}
-                className={`flex min-h-14 w-full items-center gap-3 rounded-[10px] border px-2.5 py-2 text-left ${mint === selected ? "border-accent" : "border-transparent hover:border-line"}`}>
+                className="flex min-h-14 min-w-0 flex-1 items-center gap-3 rounded-[10px] px-2.5 py-2 text-left">
                 <Avatar token={t} />
                 {/* Each line runs the full width, so the narrow sidebar has room for it. */}
                 <span className="min-w-0 flex-1 text-xs text-muted tabular-nums">
                   <span className="flex items-baseline justify-between gap-2 text-base text-ink">
-                    <span className="truncate font-medium">{t ? `$${t.symbol.replace(/^\$/, "")}` : `${mint.slice(0, 6)}…`}</span>
+                    <span className="truncate font-medium">{symbol}</span>
                     <span className={`num shrink-0 text-sm ${change24h < 0 ? "text-down" : "text-up"}`}>{pct(t?.change24h ?? null, Math.abs(change24h) >= 1000 ? 0 : 1)}</span>
                   </span>
-                  <span className="flex items-center justify-between gap-2">
-                    <span className="flex min-w-0 items-center gap-1">
-                      {t?.launchpad && <PadIcon pad={t.launchpad} />}
-                      <span className="truncate">{t?.launchpad ? t.launchpad.name : t?.category === "majors" ? t.name : `${age(t?.createdAt ?? null)} · ${compactUsd(t?.liquidity ?? null)}`}</span>
-                      {t?.launchpad && <span className="shrink-0">· {age(t.createdAt)}</span>}
-                    </span>
+                  <span className="flex min-w-0 items-center gap-1">
+                    {t?.launchpad && <PadIcon pad={t.launchpad} />}
+                    <span className="truncate">{major ? t.name : t?.launchpad ? t.launchpad.name : "Launchpad unknown"}</span>
+                    {!major && <span className="shrink-0">· {age(t?.createdAt ?? null)} old</span>}
                   </span>
-                  {t?.launchpad && <span className="pair block truncate">{t.quote && `paired with ${t.quote.symbol} · `}{compactUsd(t.liquidity)}</span>}
+                  <span className="block truncate">MC {compactUsd(t?.mcap ?? null)} · Liq {compactUsd(t?.liquidity ?? null)}</span>
                 </span>
               </button>
+              {onCall && (
+                <button onClick={() => onCall(mint)} aria-label={`Call it on ${symbol}`}
+                  className="btn min-h-10 shrink-0 rounded-lg bg-accent px-3 text-sm font-bold text-bg">
+                  Call it
+                </button>
+              )}
             </li>
           );
         })}
       </ul>
       {!loading && !onClose && !full && rows.length > TOP && (
-        <Link href={tokensPage(filter ?? { tab: "new", launchpad: null })} className="btn mt-2 border border-line text-sm hover:border-muted xl:hidden">See all tokens</Link>
+        <Link href={tokensPage(filter ?? { tab: "new", launchpad: null, sort: "newest" })} className="btn mt-2 border border-line text-sm hover:border-muted xl:hidden">See all tokens</Link>
       )}
       {(loading || !rows.length) && (
         <Empty>
-          {loading ? "Loading tokens…" : failed ? "Can't reach the Solana RPC. Retrying."
-            : q ? "No listed token matches. Paste a mint to look up any token." : "Nothing here right now. Try another tab."}
+          {loading ? "Loading tokens…" : failed ? "Can't load the token list right now. Retrying."
+            : q ? "No listed token matches. Paste a mint to look up any token."
+            : filter?.tab === "new" ? "No new launches pass the filters right now. Check More, or paste a mint." : "Nothing here right now."}
         </Empty>
       )}
     </section>

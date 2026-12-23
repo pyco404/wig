@@ -78,7 +78,7 @@ try {
   await banner.getByRole("link", { name: /^Your wallet/ }).waitFor({ timeout: 15_000 });
   if (!claiming) {
     // SOL: a new token may be too young to call.
-    await page.getByRole("group", { name: "Token type" }).getByRole("button", { name: "Majors" }).click();
+    await page.getByRole("group", { name: "Token type" }).getByRole("button", { name: "More" }).click();
     await page.locator("li:visible").getByText("$SOL", { exact: true }).click();
     await page.getByRole("heading", { level: 1, name: /\$SOL where/ }).waitFor();
     await page.getByRole("button", { name: "1h", exact: true }).click();

@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { CallPanel, type Pick } from "./call-panel";
 import { useKeyboard } from "./nav";
 
@@ -11,14 +11,23 @@ const watch = (changed: () => void) => {
 };
 
 /** The bet slip: beside the token from 768px, a bottom sheet behind a button below that. */
-export function CallSlip({ mint, symbol, pick, onPick }: { mint: string | null; symbol: string; pick: Pick; onPick: (p: Pick) => void }) {
+export function CallSlip({ mint, symbol, pick, onPick, opened = 0 }: {
+  mint: string | null; symbol: string; pick: Pick; onPick: (p: Pick) => void;
+  /** Counts "Call it" presses: each one opens the sheet on a phone, or brings the slip into view. */
+  opened?: number;
+}) {
   const phone = useSyncExternalStore(watch, () => matchMedia(PHONE).matches, () => false);
   const sheet = useRef<HTMLDialogElement>(null);
   const keyboard = useKeyboard();
+  useEffect(() => {
+    if (!opened) return;
+    if (phone) sheet.current?.showModal();
+    else document.getElementById("slip")?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "nearest" });
+  }, [opened, phone]);
   if (!mint) return null;
   const panel = <CallPanel key={mint} mint={mint} symbol={symbol} pick={pick} onPick={onPick} sheet={phone} />;
   // The server can't tell a phone, so its copy stays hidden there until this has.
-  if (!phone) return <div className="max-md:hidden">{panel}</div>;
+  if (!phone) return <div id="slip" className="max-md:hidden scroll-mt-4">{panel}</div>;
   return (
     <>
       {!keyboard && (

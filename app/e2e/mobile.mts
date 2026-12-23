@@ -54,7 +54,7 @@ async function layout(width: number, height: number) {
   await shot("bottom");
 
   // The bet slip, on SOL: a new token may be too young to call.
-  await page.getByRole("group", { name: "Token type" }).getByRole("button", { name: "Majors" }).tap();
+  await page.getByRole("group", { name: "Token type" }).getByRole("button", { name: "More" }).tap();
   await page.locator("li:visible").getByText("$SOL", { exact: true }).tap();
   await page.getByRole("heading", { level: 1, name: /\$SOL where/ }).waitFor();
   const button = page.getByRole("button", { name: "Call your shot" });
@@ -84,13 +84,17 @@ async function layout(width: number, height: number) {
   assert.equal(await sheet.getByRole("button", { name: "6h", exact: true }).getAttribute("aria-pressed"), "true", "the sheet forgot the deadline");
   await page.keyboard.press("Escape");
   await sheet.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Call it on $SOL" }).tap();
+  await sheet.getByLabel("Target").waitFor({ timeout: 30_000 });
+  await page.keyboard.press("Escape");
+  await sheet.waitFor({ state: "hidden" });
 
   // Every token on its own page. Picking one shows it.
-  await page.getByRole("group", { name: "Token type" }).getByRole("button", { name: "New" }).tap();
+  await page.getByRole("group", { name: "Token type" }).getByRole("button", { name: "New launches" }).tap();
   await page.waitForURL((u) => !u.search.includes("tab="));
   await page.getByRole("link", { name: "See all tokens" }).tap();
   await page.waitForURL("**/tokens");
-  await page.getByRole("heading", { name: "All tokens" }).waitFor();
+  await page.getByRole("heading", { name: "New launches" }).waitFor();
   const rows = page.getByRole("listitem");
   await rows.nth(5).waitFor();
   assert.equal(await page.locator(".call-bar").count(), 0, "call button on the token page");
@@ -99,7 +103,7 @@ async function layout(width: number, height: number) {
   await clearOfBars(page, ".mobile-bar nav");
   assert((await overflow(page)) <= 0, "the token page overflows sideways");
   const name = (await rows.nth(5).locator("button span.font-medium").innerText()).trim().replace(/^\$/, "");
-  await rows.nth(5).getByRole("button").tap();
+  await rows.nth(5).getByRole("button").first().tap();
   await page.waitForURL("**/#token");
   const title = page.getByRole("heading", { level: 1 });
   await title.filter({ hasText: `$${name}` }).waitFor();
@@ -114,36 +118,47 @@ async function tabs(width: number, height: number) {
   const tab = (name: string) => group.getByRole("button", { name });
   const names = () => page.locator('section:has(input[type="search"]) li:visible button span.font-medium').allInnerTexts().then((all) => all.map((n) => n.replace(/^\$/, "")));
   const current = async (name: string) => assert.equal(await tab(name).getAttribute("aria-pressed"), "true", `${name} isn't selected`);
-  await current("New");
+  await current("New launches");
   const fresh = await names();
-  await tab("Majors").click();
-  await page.waitForURL("**/?tab=majors");
-  await page.getByRole("heading", { level: 1, name: /\$(SOL|WBTC|cbBTC|WETH|ETH) where/ }).waitFor();
-  const majors = await names();
-  assert(majors.includes("SOL") && !majors.some((n) => fresh.includes(n)), `majors: ${majors}; new: ${fresh}`);
-  await page.screenshot({ path: `${out}/tabs-${width}-majors.png` });
+  assert(!fresh.includes("SOL"), `new launches: ${fresh}`);
+  // Newest or hottest first, kept in the URL.
+  const order = page.getByRole("group", { name: "Order" });
+  await order.getByRole("button", { name: /^Hottest/ }).click();
+  await page.waitForURL("**/?sort=hot");
+  assert.equal(await order.getByRole("button", { name: /^Hottest/ }).getAttribute("aria-pressed"), "true");
   await page.reload();
   await page.locator('section:has(input[type="search"]) li').first().waitFor({ timeout: 30_000 });
-  await current("Majors");
-  await tab("Established").click();
-  await page.waitForURL("**/?tab=established");
-  await page.waitForTimeout(500);
-  const old = await names();
-  assert(old.length >= 5 && !old.includes("SOL"), `established: ${old}`);
-  await page.screenshot({ path: `${out}/tabs-${width}-established.png` });
+  assert.equal(await order.getByRole("button", { name: /^Hottest/ }).getAttribute("aria-pressed"), "true", "a reload forgot the order");
+  await order.getByRole("button", { name: "Newest" }).click();
+  await page.waitForURL((u) => !u.search.includes("sort="));
+  // Majors and established tokens are under More, majors first.
+  await tab("More").click();
+  await page.waitForURL("**/?tab=more");
+  await page.getByRole("heading", { level: 1, name: /\$(SOL|WBTC|cbBTC|WETH|ETH) where/ }).waitFor();
+  const more = await names();
+  assert(more.includes("SOL") && !more.some((n) => fresh.includes(n)), `more: ${more}; new: ${fresh}`);
+  assert.equal(await order.count(), 0, "More has no order to pick");
+  await page.screenshot({ path: `${out}/tabs-${width}-more.png` });
+  await page.reload();
+  await page.locator('section:has(input[type="search"]) li').first().waitFor({ timeout: 30_000 });
+  await current("More");
+  // Old links to Established and Majors land on More.
+  await page.goto(`${URL}/?tab=established`);
+  await page.locator('section:has(input[type="search"]) li').first().waitFor({ timeout: 30_000 });
+  await current("More");
   assert((await overflow(page)) <= 0, "tabs overflow sideways");
   // Searching looks through every tab.
   await page.getByRole("searchbox").first().fill("SOL");
   await page.locator("li:visible").getByText("$SOL", { exact: true }).waitFor();
-  await tab("Established").click();
+  await tab("More").click();
   assert.equal(await page.getByRole("searchbox").first().inputValue(), "");
   if (width < 1280) {
     await page.getByRole("link", { name: "See all tokens" }).click();
-    await page.waitForURL("**/tokens?tab=established");
-    await current("Established");
-    await page.getByRole("listitem").nth(5).getByRole("button").click();
-    await page.waitForURL("**/?tab=established#token");
-    await current("Established");
+    await page.waitForURL("**/tokens?tab=more");
+    await current("More");
+    await page.getByRole("listitem").nth(5).getByRole("button").first().click();
+    await page.waitForURL("**/?tab=more#token");
+    await current("More");
   }
   await page.close();
 }
@@ -155,21 +170,21 @@ async function deadlines(width: number, height: number) {
   await group.waitFor();
   const chosen = group.locator('[aria-pressed="true"]');
   await group.getByRole("button", { name: "12h", exact: true }).click();
-  for (const tab of ["Majors", "Established", "New"]) {
+  for (const tab of ["More", "New launches"]) {
     await page.getByRole("group", { name: "Token type" }).getByRole("button", { name: tab }).click();
     await page.waitForTimeout(500);
     assert.equal((await group.getByRole("button").allInnerTexts()).join(" "), "1h 2h 4h 6h 12h 24h", tab);
     assert.equal(await chosen.innerText(), "12h", `${tab} forgot the deadline`);
-    await page.screenshot({ path: `${out}/deadline-${tab.toLowerCase()}-${width}.png` });
+    await page.screenshot({ path: `${out}/deadline-${tab.toLowerCase().replace(" ", "-")}-${width}.png` });
   }
   assert((await overflow(page)) <= 0, "deadline chips overflow sideways");
   await page.close();
 }
 
-/** Launchpad chips combine with the tabs, live in the URL, and every row and round says where the token came from. */
+/** Launchpad chips filter the new launches, live in the URL, and every row and round says where the token came from and how old it is. */
 async function launchpads(width: number, height: number) {
   const { page } = await open(width, height);
-  await page.goto(`${URL}/?tab=established`);
+  await page.goto(`${URL}/`);
   const chips = page.getByRole("group", { name: "Launchpad" });
   await chips.waitFor({ timeout: 30_000 });
   const labels = await chips.getByRole("button").allInnerTexts();
@@ -177,13 +192,11 @@ async function launchpads(width: number, height: number) {
   assert.equal(await chips.getByRole("button", { name: "All" }).getAttribute("aria-pressed"), "true");
   const label = labels.find((l) => l !== "All" && l !== "Other")!;
   await chips.getByRole("button", { name: label, exact: true }).click();
-  await page.waitForURL(/\?tab=established&launchpad=[a-z-]+$/);
+  await page.waitForURL(/\?launchpad=[a-z-]+$/);
   // The URL changes just before the list does.
   await chips.locator('[aria-pressed="true"]').getByText(label, { exact: true }).waitFor();
   const rows = page.locator('section:has(input[type="search"]) li:visible');
-  for (const text of await rows.allInnerTexts()) assert.match(text, new RegExp(`${label.replaceAll(".", "\\.")}\\s*· [\\s\\S]*paired with \\S+ · \\$`));
-  const cut = await rows.locator(".pair").evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.textContent));
-  assert.deepEqual(cut, [], "the pair is cut off");
+  for (const text of await rows.allInnerTexts()) assert.match(text, new RegExp(`${label.replaceAll(".", "\\.")}\\s*· \\d+[mhd] old\\s*MC \\$[\\d.]+[KMB]? · Liq \\$[\\s\\S]*Call it`));
   const origin = round(page).getByText(`Launched on ${label}`);
   await origin.waitFor();
   assert.match(await round(page).innerText(), /paired with \S+/);
@@ -198,15 +211,15 @@ async function launchpads(width: number, height: number) {
   await chips.waitFor({ timeout: 30_000 });
   assert.equal(await chips.getByRole("button", { name: label, exact: true }).getAttribute("aria-pressed"), "true", "a reload forgot the launchpad");
   // Another tab starts unfiltered, and majors have no launchpads.
-  await page.getByRole("group", { name: "Token type" }).getByRole("button", { name: "Majors" }).click();
-  await page.waitForURL("**/?tab=majors");
+  await page.getByRole("group", { name: "Token type" }).getByRole("button", { name: "More" }).click();
+  await page.waitForURL("**/?tab=more");
   await page.locator("li:visible").getByText("$SOL", { exact: true }).waitFor();
   assert.equal(await chips.count(), 0);
   assert.equal(await rows.getByText(/paired with/).count(), 0);
   await page.getByRole("heading", { level: 1, name: /\$SOL where/ }).waitFor();
   assert.equal(await round(page).getByText(/Launched on|paired with/i).count(), 0);
-  await page.goto(`${URL}/tokens?tab=established&launchpad=nonsense`);
-  await page.getByText("Nothing here right now").waitFor({ timeout: 30_000 });
+  await page.goto(`${URL}/tokens?launchpad=nonsense`);
+  await page.getByText("No new launches pass the filters right now").waitFor({ timeout: 30_000 });
   await chips.getByRole("button", { name: "All" }).click();
   await page.getByRole("listitem").nth(5).waitFor();
   await page.close();

@@ -41,6 +41,12 @@ function Home() {
   const mine = useCalls(publicKey?.toBase58() ?? null).data;
   const here = useMemo(() => (mine ?? []).filter((c) => c.mint === mint && c.status === "open"), [mine, mint]);
 
+  const [opened, setOpened] = useState(0);
+  const callIt = (m: string) => {
+    setPicked(m);
+    setPick((p) => ({ ...p, at: 0 }));
+    setOpened((n) => n + 1);
+  };
   const choose = (m: string) => {
     setPicked(m);
     setPick((p) => ({ ...p, at: 0 }));
@@ -50,8 +56,9 @@ function Home() {
 
   return (
     <main className="mx-auto max-w-[1500px] space-y-4 p-4">
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[256px_minmax(0,1fr)_340px] 2xl:grid-cols-[280px_minmax(0,1fr)_380px]">
-        <TokenList mints={list.mints} tokens={list.tokens} selected={mint} onSelect={choose} filter={filter} onFilter={setFilter} loading={list.loading} failed={list.failed} className="lg:col-span-2 xl:col-span-1" />
+      <h1 className="font-head text-xl font-bold md:text-2xl">Call where new Solana launches are going.</h1>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[340px_minmax(0,1fr)_340px] 2xl:grid-cols-[380px_minmax(0,1fr)_380px]">
+        <TokenList mints={list.mints} tokens={list.tokens} selected={mint} onSelect={choose} onCall={callIt} filter={filter} onFilter={setFilter} loading={list.loading} failed={list.failed} className="lg:col-span-2 xl:col-span-1" />
         <div className="space-y-4">
           {mint ? (
             <>
@@ -64,10 +71,10 @@ function Home() {
               )}
             </>
           ) : (
-            <section className="panel"><Empty>{list.loading ? "Loading tokens…" : "Pick a token, or paste a mint, to call where it's going."}</Empty></section>
+            <section className="panel"><Empty>{list.loading ? "Loading tokens…" : "Pick a new launch, or paste a mint, to call where it's going."}</Empty></section>
           )}
         </div>
-        <CallSlip mint={mint} symbol={symbol} pick={pick} onPick={setPick} />
+        <CallSlip mint={mint} symbol={symbol} pick={pick} onPick={setPick} opened={opened} />
       </div>
     </main>
   );

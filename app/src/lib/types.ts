@@ -10,8 +10,10 @@ export type Token = {
   mint: string; symbol: string; name: string; icon: string | null; price: number | null;
   /** USD, as the keeper measured it. Jupiter's figure for tokens the keeper doesn't know. */
   liquidity: number | null; change24h: number | null; createdAt: number | null;
-  /** At or above the liquidity floor for calls. */
-  liquid: boolean; category: Category; volume24h: number;
+  /** At or above the liquidity and market cap floors for calls. */
+  liquid: boolean; category: Category; volume24h: number; volume1h: number;
+  /** USD, price × circulating supply, from Jupiter. */
+  mcap: number | null;
   /** Both null for majors, and for tokens the keeper doesn't know. */
   launchpad: Launchpad | null; quote: { mint: string; symbol: string } | null;
 };
@@ -47,9 +49,25 @@ export type Vault = {
   /** Calls the shown chance is checked over; young tokens are counted apart. */
   calibrated: number;
   young: { calls: number; shownChance: number | null; hitRate: number | null };
+  /** Vault P&L by direction and by token age when called, over the last 7 days and all time. */
+  pnl?: Record<"week" | "all", { bySide: PnlRow[]; byAge: PnlRow[] }>;
   limits: {
     maxPayoutPct: number; maxTokenOpenPct: number; maxTotalOpenPct: number; maxTokenDailyPct: number; maxMultiplier: number; paused: boolean;
     youngPayoutPct: number;
   };
+};
+/** Vault P&L on a group of settled calls: profit (SOL) over at-risk SOL taken on, null with none. */
+export type PnlRow = { name: string; calls: number; hits: number; shown: number; atRisk: number; profit: number; pnl: number | null };
+/** One admin move of the treasury. Vault amounts are lamports, boost amounts raw $WIG; `balance` and `free` are after it. */
+export type TreasuryMove = {
+  signature: string; action: "fundVault" | "withdrawVault" | "fundBoost" | "withdrawBoost";
+  admin: string; counterparty: string; amount: string; balance: string; free: string; ts: number;
+};
+/** What the vault (lamports) and the boost pot (raw $WIG) hold, and what a withdrawal may take. Amounts as strings. */
+export type Treasury = {
+  admin: string;
+  vault: { capital: string; openLiability: string; free: string };
+  boost: { wig: string; promised: string; free: string; wigMint: string; wigDecimals: number; tokenProgram: string };
+  moves: TreasuryMove[];
 };
 export type Leader = { user: string; calls: number; hits: number; profit: number; staked: number };
