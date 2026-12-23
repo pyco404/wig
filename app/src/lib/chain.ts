@@ -8,7 +8,7 @@ import {
 } from "@wig/client";
 import { useEffect, useMemo, useState } from "react";
 import { useSession } from "./session";
-import type { Call, Epoch, Leader, Odds, Token, Vault } from "./types";
+import type { Call, Epoch, Leader, Odds, Token, Treasury, Vault } from "./types";
 
 type BNish = { toString(): string };
 const big = (v: BNish) => BigInt(v.toString());
@@ -210,6 +210,8 @@ export function useOdds(mint: string | null) {
   });
 }
 
+/** The treasury's balances and every admin deposit and withdrawal, from the keeper. Public. */
+export const useTreasury = () => useQuery({ queryKey: ["treasury"], queryFn: () => keeper<Treasury>("treasury"), refetchInterval: 30_000 });
 export const useVault = () => useQuery({ queryKey: ["vault"], queryFn: () => keeper<Vault>("vault"), refetchInterval: 30_000 });
 export const useLeaderboard = (days: number) =>
   useQuery({ queryKey: ["leaderboard", days], queryFn: () => keeper<Leader[]>(`leaderboard?days=${days}`), refetchInterval: 60_000 });
@@ -279,6 +281,6 @@ export function useSend() {
       }
     },
     onSettled: () =>
-      Promise.all(["calls", "boost", "holding", "balance", "vault", "odds"].map((k) => client.invalidateQueries({ queryKey: [k] }))),
+      Promise.all(["calls", "boost", "holding", "balance", "vault", "odds", "treasury"].map((k) => client.invalidateQueries({ queryKey: [k] }))),
   });
 }

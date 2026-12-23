@@ -24,7 +24,7 @@ export function Boost() {
   return (
     <section id="boost" aria-labelledby="boost-title" className="scroll-mt-4 space-y-4 pt-4">
       <h2 id="boost-title" className="text-2xl font-bold">$WIG Boost</h2>
-      <p className="max-w-[65ch] text-muted">60% of $WIG creator fees, and half of what the vault holds above its reserve each week, buy $WIG for the boost pot. Every day it&apos;s shared among hits by callers who hold $WIG, by how much SOL they won. Nothing is locked.</p>
+      <p className="max-w-[65ch] text-muted">The admin funds the boost pot with $WIG. Every day it&apos;s shared among hits by callers who hold $WIG, by how much SOL they won. Nothing is locked.</p>
       {stats ? (
         <dl className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
           {stats.map(([label, value, note]) => (

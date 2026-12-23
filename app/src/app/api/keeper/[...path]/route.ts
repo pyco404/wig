@@ -1,7 +1,7 @@
 // Forwards the app's requests to the keeper, adding the token only this server holds.
 import { keeperFetch } from "@/lib/server";
 
-const READS = new Set(["tokens", "check", "odds", "vault", "leaderboard", "calls"]);
+const READS = new Set(["tokens", "check", "odds", "vault", "leaderboard", "calls", "treasury"]);
 const WRITES = new Set(["quote"]);
 
 async function forward(req: Request, path: string[], allowed: Set<string>) {
