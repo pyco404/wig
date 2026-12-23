@@ -33,9 +33,9 @@ export const RULES = {
   majorsUpEdge: 0,
   /** σ is measured over this many 5-minute returns. */
   sigmaBars: 72,
-  /** Tokens with less than a day of price history are quoted from 2 hours of it, with this much more edge. */
+  /** Tokens with less than a day of price history are quoted from 1 hour of it, with this much more edge. */
   youngEdge: 0.1,
-  youngMinBars: 24,
+  youngMinBars: 12,
   youngMaxBars: 288,
   /** ... and one call on them pays at most this share of the vault, in basis points. */
   youngPayoutBps: 25,
@@ -236,7 +236,7 @@ export function youngSigma(since: Float64Array): number | null {
 
 /**
  * What hourly calls on a token in its first day would have done, from its 5-minute bars (oldest first). `born` is the
- * index of its first bar. Calls open from 2 hours of history until it has a day, on the hour, and are pooled as "young".
+ * index of its first bar. Calls open from 1 hour of history until it has a day, on the hour, and are pooled as "young".
  */
 export function youngOutcomesFrom(token: string, prices: Float64Array, endTs: number, born: number, tierAt: (price: number) => Tier | null): (Outcome & { open: number })[] {
   const out: (Outcome & { open: number })[] = [];

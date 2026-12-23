@@ -1,3 +1,5 @@
+import { WEEK } from "./report";
+import { treasuryStatus, type TreasuryLog } from "./treasury";
 import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import { PublicKey } from "@solana/web3.js";
@@ -55,18 +57,20 @@ const sol = (v: { toString(): string } | bigint) => Number(v.toString()) / 1e9;
  * GET /calls?user=: a wallet's settled calls, including ones closed on chain.
  * GET /analytics?days=: settled calls by deadline.
  * GET /flags: wallets first funded by the same wallet, for review.
+ * GET /treasury: the vault's and the boost pot's balances and free balances, and every admin deposit and withdrawal.
+ * GET /report: the weekly report (P&L by direction and by token age), as Markdown. Written once a week.
  * GET /health: 200 while the API runs. The only route open without `token`.
  *
  * With `token` set, every other request needs `authorization: Bearer <token>`: the app sends it from its server.
  */
-export function serveApi(deps: { tokens: TokenStore; odds: OddsStore; funding: FundingFlags; chain: Chain; keeper: Pick<Keeper, "check" | "odds" | "quote" | "price"> }, port: number, host: string, token: string | null = null) {
+export function serveApi(deps: { tokens: TokenStore; odds: OddsStore; funding: FundingFlags; chain: Chain; keeper: Pick<Keeper, "check" | "odds" | "quote" | "price" | "writeReport">; treasury?: TreasuryLog }, port: number, host: string, token: string | null = null) {
   const expected = token ? Buffer.from(`Bearer ${token}`) : null;
   const allowed = (req: IncomingMessage) => {
     if (!expected) return true;
     const got = Buffer.from(req.headers.authorization ?? "");
     return got.length === expected.length && timingSafeEqual(got, expected);
   };
-  const { tokens, odds, funding, chain, keeper } = deps;
+  const { tokens, odds, funding, chain, keeper, treasury } = deps;
   const days = (url: URL) => {
     const d = Number(url.searchParams.get("days") ?? 0);
     if (!(d >= 0)) throw new BadRequest("Bad number of days.");
@@ -105,6 +109,7 @@ export function serveApi(deps: { tokens: TokenStore; odds: OddsStore; funding: F
         const { house, balance, capital } = await chain.vault();
         const kept = sol(house.totalKept), paid = sol(house.totalPaid), hitAtRisk = sol(house.totalHitAtRisk);
         const c = odds.calibration(), y = odds.calibration(true);
+        const now = Math.floor(Date.now() / 1000);
         return reply(200, {
           balance: sol(balance), capital: sol(capital), openLiability: sol(house.openLiability), openStake: sol(house.openStake),
           calls: house.calls.toNumber(), hits: house.hits.toNumber(), kept, paid,
@@ -113,6 +118,8 @@ export function serveApi(deps: { tokens: TokenStore; odds: OddsStore; funding: F
           swept: sol(house.totalSwept), deposited: sol(house.deposited), withdrawn: sol(house.withdrawn),
           shownChance: c.calls ? c.shown : null, hitRate: c.calls ? c.hits / c.calls : null, calibrated: c.calls,
           young: { calls: y.calls, shownChance: y.calls ? y.shown : null, hitRate: y.calls ? y.hits / y.calls : null },
+          // Vault P&L by direction and by token age, over the last 7 days and all time.
+          pnl: { week: odds.pnl(now - WEEK), all: odds.pnl(0) },
           limits: {
             maxPayoutPct: house.params.maxPayoutBps / 100, maxTokenOpenPct: house.params.maxTokenOpenBps / 100,
             maxTotalOpenPct: house.params.maxTotalOpenBps / 100, maxTokenDailyPct: house.params.maxTokenDailyBps / 100,
@@ -123,6 +130,13 @@ export function serveApi(deps: { tokens: TokenStore; odds: OddsStore; funding: F
       if (route === "GET /leaderboard") return reply(200, odds.leaderboard(days(url)));
       if (route === "GET /calls") return reply(200, odds.results(key(url.searchParams.get("user")).toBase58()));
       if (route === "GET /analytics") return reply(200, odds.analytics(days(url)));
+      if (route === "GET /report") return reply(200, keeper.writeReport());
+      if (route === "GET /treasury") {
+        // Public: what the vault and the boost pot hold and may give up, and every admin move. Amounts as strings.
+        const s = await treasuryStatus(chain);
+        const str = (o: object) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === "bigint" ? String(v) : v]));
+        return reply(200, { admin: s.admin, vault: str(s.vault), boost: str(s.boost), moves: (treasury?.list() ?? []).map(str) });
+      }
       if (route === "GET /flags") return reply(200, funding.groups());
       reply(404, { error: "Not found" });
     } catch (e) {

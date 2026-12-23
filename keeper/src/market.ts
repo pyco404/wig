@@ -79,7 +79,7 @@ export class LiveMarket implements Market {
   }
 
   /** Launchpad, quote asset and USD liquidity of each token. The launchpad is only looked up once. */
-  async survey(tokens: Pick<JupiterToken, "id" | "launchpad">[], category: Category): Promise<TokenRow[]> {
+  async survey(tokens: (Pick<JupiterToken, "id" | "launchpad"> & Partial<Pick<JupiterToken, "firstPool">>)[], category: Category): Promise<TokenRow[]> {
     const mints = tokens.map((t) => t.id);
     const known = this.store.all();
     const unknown = mints.filter((m) => !known.has(m));
@@ -137,6 +137,7 @@ export class LiveMarket implements Market {
           ? quote && quoteUsd ? 2 * reserveUsd(curve, quote, quoteUsd) : null
           : deepest?.usd ?? null,
         listed: old?.listed ?? false,
+        created: createdOf(t, pairs.get(t.id)) ?? old?.created ?? null,
       };
       this.store.put(row);
       rows.push(row);
@@ -201,4 +202,11 @@ export class LiveMarket implements Market {
     const [bad] = rejected;
     return no(bad.price && bad.reference ? "Its price sources disagree by more than 10%. Try again later." : "Fewer than two sources have a price for it.");
   }
+}
+
+/** When a token's first pool was made, in seconds: Jupiter's figure, or the oldest pair DexScreener knows. */
+function createdOf(t: Partial<Pick<JupiterToken, "firstPool">>, pairs: { pairCreatedAt?: number }[] = []): number | null {
+  if (t.firstPool) return Math.floor(Date.parse(t.firstPool.createdAt) / 1000);
+  const oldest = Math.min(...pairs.map((p) => p.pairCreatedAt ?? Infinity));
+  return Number.isFinite(oldest) ? Math.floor(oldest / 1000) : null;
 }

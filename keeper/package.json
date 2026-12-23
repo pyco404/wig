@@ -4,10 +4,11 @@
   "type": "module",
   "scripts": {
     "start": "tsx src/main.ts",
-    "distribute": "tsx src/distribute.ts",
+    "treasury": "tsx src/treasury-cli.ts",
     "accounts": "tsx src/accounts/main.ts",
     "setup": "tsx src/setup.ts",
     "seed-odds": "tsx backtest/seed.ts",
+    "report:young": "tsx backtest/launches.ts && tsx backtest/young.ts",
     "prices": "tsx src/check-prices.ts",
     "typecheck": "tsc -p .",
     "test": "vitest run",

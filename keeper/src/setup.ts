@@ -34,12 +34,6 @@ else {
   await chain.send(await chain.ix.initBoost(me, wigMint, owner));
   console.log("Created the $WIG boost pot.");
 }
-const wallet = process.env.DISTRIBUTION_KEYPAIR || "../keys/distribution-keypair.json";
-if ((await chain.config()).distributor.equals(PublicKey.default) && existsSync(wallet)) {
-  const distributor = loadKeypair(wallet).publicKey;
-  await chain.send(await chain.ix.updateConfig(me, { distributor }));
-  console.log(`Distribution wallet set to ${distributor}.`);
-}
 
 if (await connection.getAccountInfo(pda.house())) console.log("Vault already exists.");
 else {
@@ -103,7 +97,6 @@ const c = await chain.config();
 const v = await chain.vault();
 const p = v.house.params;
 console.log(`admin ${c.admin}\nkeeper ${c.keeper}\n$WIG mint ${c.wigMint}\nboost pot ${pda.boostWig()}
-distribution wallet ${c.distributor.equals(PublicKey.default) ? "not set" : c.distributor}
 vault ${pda.house()}: ${Number(v.balance) / 1e9} SOL, capital ${Number(v.capital) / 1e9} SOL
 limits: payout ${p.maxPayoutBps / 100}% of capital per call, ${p.maxTokenOpenBps / 100}% open per token, ${p.maxTotalOpenBps / 100}% open in all, ${p.maxTokenDailyBps / 100}% paid per token per day, up to ${p.maxMultiplierBps / 10_000}x
-reserve target ${p.reserveMultiplePct / 100}x the 30-day peak open liability, at least ${Number(p.minReserve) / 1e9} SOL; ${p.surplusShareBps / 100}% of the surplus to boost each week${p.paused ? "\nCALLS ARE PAUSED" : ""}`);
+free to withdraw ${Number(v.capital > v.house.openLiability.toNumber() ? v.capital - BigInt(v.house.openLiability.toString()) : 0n) / 1e9} SOL (capital less open liability)${p.paused ? "\nCALLS ARE PAUSED" : ""}`);

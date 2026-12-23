@@ -10,6 +10,8 @@ export type TokenRow = {
   /** The bonding curve, while the token still trades on it. */
   curve: string | null;
   liquidityUsd: number | null; listed: boolean;
+  /** When its first pool was made, in seconds, if known. */
+  created?: number | null;
 };
 export type PublicToken = {
   mint: string; category: Category; launchpad: Launchpad | null; quote_asset: { mint: string; symbol: string } | null; liquidity_usd: number | null; listed: boolean;
@@ -25,17 +27,24 @@ export class TokenStore {
       curve TEXT, liquidity_usd REAL, listed INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS calls (mint TEXT PRIMARY KEY, last_ts INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS auto_tracked (mint TEXT PRIMARY KEY, rank INTEGER NOT NULL)`);
+    const columns = (this.db.prepare("PRAGMA table_info(tokens)").all() as { name: string }[]).map((c) => c.name);
+    if (!columns.includes("created")) this.db.exec("ALTER TABLE tokens ADD COLUMN created INTEGER");
   }
   put(t: TokenRow) {
-    this.db.prepare("INSERT OR REPLACE INTO tokens VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(t.mint, t.category, t.launchpad, t.via, t.quoteMint, t.quoteSymbol, t.curve, t.liquidityUsd, t.listed ? 1 : 0);
+    this.db.prepare("INSERT OR REPLACE INTO tokens VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(t.mint, t.category, t.launchpad, t.via, t.quoteMint, t.quoteSymbol, t.curve, t.liquidityUsd, t.listed ? 1 : 0, t.created ?? null);
   }
   all(): Map<string, TokenRow> {
     const rows = this.db.prepare("SELECT * FROM tokens").all() as Record<string, string | number | null>[];
     return new Map(rows.map((r) => [r.mint as string, {
       mint: r.mint, category: r.category, launchpad: r.launchpad, via: r.via, quoteMint: r.quote_mint, quoteSymbol: r.quote_asset,
-      curve: r.curve, liquidityUsd: r.liquidity_usd, listed: r.listed === 1,
+      curve: r.curve, liquidityUsd: r.liquidity_usd, listed: r.listed === 1, created: r.created,
     } as TokenRow]));
+  }
+  /** How old a token is, in hours, from its first pool. Null if that isn't known. */
+  ageHours(mint: string, now: number): number | null {
+    const row = this.db.prepare("SELECT created FROM tokens WHERE mint = ?").get(mint) as { created: number | null } | undefined;
+    return row?.created ? (now - row.created) / 3600 : null;
   }
   /** Notes a call at `ts`, unless a later one is known. */
   called(mint: string, ts: number) {

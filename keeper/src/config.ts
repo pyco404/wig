@@ -40,8 +40,9 @@ export const config = {
   /** Limits everything above together, to bound RPC and price requests. */
   maxTracked: num("MAX_TRACKED_TOKENS", 500),
   concurrency: num("CONCURRENT_TRANSACTIONS", 8),
-  minAgeMinutes: num("MIN_AGE_MINUTES", 30),
-  maxAgeDays: num("MAX_AGE_DAYS", 30),
+  /** New launches: tokens this old. Older ones can only be established, in the app's More tab. */
+  minAgeMinutes: num("MIN_AGE_MINUTES", 60),
+  maxAgeDays: num("MAX_AGE_DAYS", 15),
   minLiquidityUsd: num("MIN_LIQUIDITY_USD", 8000),
   /** How often tracked tokens' liquidity is measured again. */
   liquiditySeconds: num("LIQUIDITY_SECONDS", 300),
@@ -75,12 +76,6 @@ export const config = {
   /** Lamport value a wallet's 24h minimum needs before the keeper pays for its holding account. */
   minHolding: BigInt(Math.round(num("MIN_HOLDING_SOL", 0.05) * 1e9)),
   dbPath: str("DB_PATH", "./keeper.db"),
-  distribution: {
-    chunks: num("SWAP_CHUNKS", 6),
-    leadSeconds: num("SWAP_LEAD_SECONDS", 3600),
-    keep: BigInt(Math.round(num("DISTRIBUTION_KEEP_SOL", 0.05) * 1e9)),
-    minimum: BigInt(Math.round(num("DISTRIBUTION_MIN_SOL", 0.05) * 1e9)),
-  },
   /** Practice, notifications and referrals: `pnpm accounts`. */
   accounts: {
     port: num("ACCOUNTS_PORT", 8789),

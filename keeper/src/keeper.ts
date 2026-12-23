@@ -7,6 +7,7 @@ import { changes, type HoldingStore, minimums } from "./holdings";
 import { isLiquid, trackedSet } from "./listing";
 import type { Check, Market } from "./market";
 import { supply as mainnetSupply } from "./mainnet";
+import { WEEK, weeklyReport } from "./report";
 import { outcomesFrom, RULES, tierOf, type Tier, youngOutcomesFrom } from "./odds";
 import type { OddsStore } from "./odds-store";
 import { type CallRequest, callRoom, measure, measureYoung, type Market as Priced, oddsFor, type Odds, priceCall, type Refusal, type Room, signQuote } from "./quotes";
@@ -195,11 +196,11 @@ export class Keeper {
       tier = tierOf(fdv);
     }
     const quoteReserveSol = liquidityUsd === null || !this.solUsd ? null : liquidityUsd / 2 / this.solUsd;
-    // Tokens with less than a day of price history are priced from the pooled young-token bucket, after 2 hours.
+    // Tokens with less than a day of price history are priced from the pooled young-token bucket, after an hour.
     const born = major ? null : this.s.history.born(mint);
     if (born !== null && now - born < RULES.youngMaxBars * 300) {
       if (now - born < RULES.youngMinBars * 300)
-        return { error: `It has ${Math.floor((now - born) / 60)} minutes of price history. Calls open once it has 2 hours of it.` };
+        return { error: `It has ${Math.floor((now - born) / 60)} minutes of price history. Calls open once it has ${RULES.youngMinBars / 12} hour${RULES.youngMinBars === 12 ? "" : "s"} of it.` };
       this.s.history.ensure(mint, now, 25).catch((e) => log(`FAILED backfill ${short(mint)}: ${message(e)}`));
       const moves = measureYoung(this.s.history, mint, born, now);
       if ("error" in moves) return moves;
@@ -276,7 +277,7 @@ export class Keeper {
     this.s.odds.logQuote({
       nonce: q.nonce.toString(), ts: now, user, mint, side: r.side, entry: m.entry, target: r.target, hours: r.hours, tier: m.tier,
       z: priced.z, sigma: m.sigma, chance: priced.chance, multiplier: priced.multiplier, thin: priced.thin, stake: r.stake.toString(),
-      risk: r.risk, maxPayout: q.maxPayout.toString(),
+      risk: r.risk, maxPayout: q.maxPayout.toString(), ageHours: this.s.tokens.ageHours(mint, now),
     });
     return {
       ...tx,
@@ -387,18 +388,6 @@ export class Keeper {
 
   // ---- The vault and the odds ----
 
-  /** Sends the vault's surplus share to the boost pot, once a week. */
-  async sweepSurplus() {
-    const { house } = await this.s.chain.vault();
-    const now = await this.s.chain.now();
-    if (now < house.lastSweepTs.toNumber() + house.params.sweepInterval.toNumber()) return;
-    await this.attempt("sweep the vault's surplus to the boost pot", async () =>
-      this.s.chain.send(await this.s.chain.ix.sweepSurplus(this.s.chain.signer.publicKey)).catch((e) => {
-        // Below the reserve target there's nothing to send; try again next week rather than every hour.
-        if (/NothingToSweep/.test(String(e))) return log("No surplus above the reserve target this week.");
-        throw e;
-      }));
-  }
 
   /** Rebuilds the odds table once a week, from 30 days of outcomes: the keeper's own prices, and the seed until those cover it. */
   async refreshOdds() {
@@ -558,6 +547,17 @@ export class Keeper {
   }
 
   /** Runs `job` forever, waiting `seconds` between passes. */
+  /** Writes the weekly report once 7 days have passed since the last one. */
+  writeReport() {
+    const now = this.clock();
+    const last = this.s.odds.report();
+    if (last && now - last.built < WEEK) return last;
+    const report = { built: now, markdown: weeklyReport(this.s.odds, now) };
+    this.s.odds.saveReport(report.built, report.markdown);
+    log(`Weekly report written:\n${report.markdown}`);
+    return report;
+  }
+
   async every(seconds: number, name: string, job: () => Promise<unknown>) {
     for (;;) {
       const started = Date.now();
@@ -576,8 +576,8 @@ export class Keeper {
       this.every(15, "backfill", () => this.warmHistory()),
       this.every(60, "listing", () => this.refreshListing()),
       this.every(300, "close", () => this.closeCalls()),
-      this.every(3600, "sweep", () => this.sweepSurplus()),
       this.every(3600, "odds", () => this.refreshOdds()),
+      this.every(3600, "report", async () => this.writeReport()),
       this.every(Math.min(60, snapshotSeconds / 4), "holdings", () => this.trackHoldings()),
       this.every(30, "epochs", () => this.runEpochs()),
       this.every(60, "wig price", () => this.postWigPrice()),

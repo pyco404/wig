@@ -1,3 +1,4 @@
+import { weeklyReport } from "../src/report";
 import { verify, createPublicKey } from "node:crypto";
 import { rmSync } from "node:fs";
 import { Keypair } from "@solana/web3.js";
@@ -269,15 +270,15 @@ describe("young tokens", () => {
     expect(big).toEqual({ error: expect.stringMatching(/at most 0\.250 SOL/) });
     expect(oddsFor(t, m, callRoom(m, room), 1000)).toMatchObject({ young: true, curves: { up: { 4: expect.arrayContaining([expect.objectContaining({ maxPayout: "250000000" })]) } } });
   });
-  it("measure calls in a token's first day, from 2 hours of history, on the hour", () => {
+  it("measure calls in a token's first day, from an hour of history, on the hour", () => {
     // Born on the hour, wobbling 2% every 5 minutes, for 30 hours.
     const n = 30 * 12, endTs = 1000 * 3600 + n * 300;
     const prices = Float64Array.from({ length: n }, (_, i) => 1 + 0.02 * Math.sin(i));
     const out = youngOutcomesFrom("t", prices, endTs, 0, () => "young");
     const opens = [...new Set(out.map((o) => o.open))];
     const born = endTs - (n - 1) * 300;
-    expect(opens.every((o) => o % 3600 === 0 && o - born >= 2 * 3600 && o - born < 24 * 3600)).toBe(true);
-    expect(opens.length).toBe(22);
+    expect(opens.every((o) => o % 3600 === 0 && o - born >= 3600 && o - born < 24 * 3600)).toBe(true);
+    expect(opens.length).toBe(23);
     expect(out.every((o) => o.tier === "young")).toBe(true);
     // Below the market cap filter, nothing.
     expect(youngOutcomesFrom("t", prices, endTs, 0, () => null)).toEqual([]);
@@ -321,7 +322,7 @@ describe("odds store", () => {
   });
   it("keeps young-token quotes and results apart", () => {
     const s = new OddsStore(":memory:");
-    const q = (nonce: string, tier: Tier) => s.logQuote({ nonce, ts: 0, user: "u", mint: "m", side: "up", entry: 1, target: 2, hours: 1, tier, z: 1, sigma: 0.1, chance: 0.3, multiplier: 2, thin: false, stake: "1", risk: 50, maxPayout: "1" });
+    const q = (nonce: string, tier: Tier, ageHours: number | null = null) => s.logQuote({ nonce, ts: 0, user: "u", mint: "m", side: "up", entry: 1, target: 2, hours: 1, tier, z: 1, sigma: 0.1, chance: 0.3, multiplier: 2, thin: false, stake: "1", risk: 50, maxPayout: "1", ageHours });
     const r = (nonce: string, status: string) => s.logResult({ call: `c${nonce}`, nonce, user: "u", mint: "m", side: "up", entry: 1, target: 2, placedTs: 0, deadlineTs: 3600,
       chanceBps: 3000, multiplierBps: 20_000, status, why: "", hitTs: null, settledTs: 10, paid: "0", stake: "1", atRisk: "0", payout: "0" });
     q("1", "young"); q("2", "1M-10M"); q("3", "young");
@@ -329,6 +330,39 @@ describe("odds store", () => {
     expect(s.calibration()).toEqual({ calls: 1, shown: 0.3, hits: 0 });
     expect(s.calibration(true)).toEqual({ calls: 2, shown: 0.3, hits: 1 });
     expect(s.analytics(0)).toMatchObject([{ young: 0, calls: 1 }, { young: 1, calls: 2, hits: 1 }]);
+  });
+  it("splits vault P&L by direction and token age, and writes it into the weekly report", () => {
+    const s = new OddsStore(":memory:");
+    let n = 0;
+    // A call with 1 SOL at risk: a miss leaves it with the vault, a hit pays `paid` (its own 1 SOL plus the win).
+    const call = (side: "up" | "down", tier: Tier, ageHours: number | null, hit: boolean, paid = 0, settledTs = 100 * 86400) => {
+      const nonce = String(++n);
+      s.logQuote({ nonce, ts: 0, user: "u", mint: "m", side, entry: 1, target: 2, hours: 1, tier, z: 1, sigma: 0.1, chance: 0.25, multiplier: 3, thin: false, stake: "1", risk: 100, maxPayout: "1", ageHours });
+      s.logResult({ call: `c${nonce}`, nonce, user: "u", mint: "m", side, entry: 1, target: 2, placedTs: 0, deadlineTs: 3600, chanceBps: 2500,
+        multiplierBps: 30_000, status: hit ? "hit" : "miss", why: "", hitTs: null, settledTs, paid: String(paid * 1e9), stake: String(1e9), atRisk: String(1e9), payout: "0" });
+    };
+    call("up", "young", 3, true, 3); call("up", "young", 5, false); // up: +1 − 2 = −1 on 2 at risk
+    call("down", "1M-10M", 72, false); call("down", "majors", null, false); call("down", "1M-10M", 500, false); // down: +3 on 3
+    call("down", "1M-10M", 72, false, 0, 0); // settled long ago: not in this week
+    const { bySide, byAge } = s.pnl(90 * 86400);
+    expect(bySide.map((r) => [r.name, r.calls, r.profit, r.pnl])).toEqual([["up", 2, -1, -0.5], ["down", 3, 3, 1]]);
+    expect(byAge.map((r) => [r.name, r.calls, r.profit])).toEqual([["1-24h", 2, -1], ["1-15d", 1, 1], ["15d+", 1, 1], ["majors", 1, 1]]);
+    const md = weeklyReport(s, 100 * 86400 + 60);
+    expect(md).toContain("| Up | 2 | 25.0% | 50.0% | 2.000 | -1.000 | -50.0% |");
+    expect(md).toContain("| 1–24h (young) | 2 |");
+    expect(md).toContain("**Up lost the vault money this week.**");
+  });
+  it("logs token age, and keeps new launches by age apart", () => {
+    const s = new OddsStore(":memory:");
+    const q = (nonce: string, tier: Tier, ageHours: number | null) => s.logQuote({ nonce, ts: 0, user: "u", mint: "m", side: "up", entry: 1, target: 2, hours: 1, tier, z: 1, sigma: 0.1, chance: 0.3, multiplier: 2, thin: false, stake: "1", risk: 50, maxPayout: "1", ageHours });
+    const r = (nonce: string) => s.logResult({ call: `c${nonce}`, nonce, user: "u", mint: "m", side: "up", entry: 1, target: 2, placedTs: 0, deadlineTs: 3600,
+      chanceBps: 3000, multiplierBps: 20_000, status: "miss", why: "", hitTs: null, settledTs: 10, paid: "0", stake: "1", atRisk: "0", payout: "0" });
+    q("1", "young", 3); q("2", "1M-10M", 72); q("3", "1M-10M", 400); q("4", "1M-10M", null);
+    for (const n of ["1", "2", "3", "4"]) r(n);
+    const db = (s as unknown as { db: { prepare(sql: string): { all(): unknown[] } } }).db;
+    expect(db.prepare("SELECT nonce, age_bucket FROM launch_quotes ORDER BY nonce").all()).toEqual([{ nonce: "1", age_bucket: "1-24h" }, { nonce: "2", age_bucket: "1-15d" }]);
+    expect(db.prepare("SELECT nonce, age_hours, age_bucket FROM launch_results ORDER BY nonce").all()).toEqual([
+      { nonce: "1", age_hours: 3, age_bucket: "1-24h" }, { nonce: "2", age_hours: 72, age_bucket: "1-15d" }]);
   });
 });
 

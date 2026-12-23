@@ -13,7 +13,6 @@ import { type CallStatusName, confirm, pda, PRICE_SCALE, PROGRAM_ID, quoteInstru
 import { serveApi } from "../src/api";
 import { Chain } from "../src/chain";
 import { config } from "../src/config";
-import { Distributor } from "../src/distributor";
 import { PriceHistory } from "../src/history";
 import { HoldingStore } from "../src/holdings";
 import { Keeper } from "../src/keeper";
@@ -21,8 +20,8 @@ import { buildTable, DEADLINES, type Outcome } from "../src/odds";
 import { OddsStore } from "../src/odds-store";
 import { signQuote } from "../src/quotes";
 import { FundingFlags } from "../src/screen";
-import { TestSwapper } from "../src/swap";
 import { TokenStore } from "../src/tokens";
+import { TreasuryLog } from "../src/treasury";
 import { SampleStore } from "../src/twap";
 
 const keep = process.argv.includes("--keep");
@@ -80,18 +79,9 @@ await boss.send(await boss.ix.updateHouse(admin.publicKey, { ...params, minHitDe
 // Real mainnet mints, so the frontend can show real token details in --keep mode.
 const token = "9BB6NFEcjBCtnNLFko2FqVQBq8HHM13kCyYcdQbgpump";
 const lonely = "2qEHjDLDLbuBgRYvsxhc5D6uDWAivNFZGan56P1tpump";
-// Creator fees: 6 SOL, swapped in 3 chunks for $WIG the admin holds.
-const fees = Keypair.generate();
-await boss.send(SystemProgram.transfer({ fromPubkey: admin.publicKey, toPubkey: fees.publicKey, lamports: 6n * SOL + SOL / 20n }));
+// The admin's own $WIG, some of which funds the boost pot by hand.
 const dealerAta = (await getOrCreateAssociatedTokenAccount(connection, admin, wigMint, admin.publicKey)).address;
 await mintTo(connection, admin, wigMint, dealerAta, admin, 100_000_000n * 1_000_000n);
-const wigToken = { mint: wigMint, tokenProgram: TOKEN_PROGRAM_ID, decimals: 6 };
-await boss.send(await boss.ix.updateConfig(admin.publicKey, { distributor: fees.publicKey }));
-const distributor = new Distributor(
-  as(fees),
-  new TestSwapper(connection, fees, admin, wigToken, async () => BigInt((await boss.config()).wigPrice.toString())),
-  wigToken, { chunks: 3, keep: SOL / 20n, minimum: SOL / 100n, leadSeconds: 0 },
-);
 
 const db = join(dir, "keeper.db");
 const tokens = new TokenStore(db);
@@ -187,8 +177,14 @@ const [hitCall, missCall, voided] = await Promise.all([
 console.log("calls placed");
 
 const hit = await until("the hit", 40, status(hitCall));
-// Creator fees bought back into the pot of the epoch the hit counts in: 6 SOL at 0.000001 SOL each.
-assert.equal(await distributor.runOnce(), 6_000_000n * 1_000_000n);
+// The admin funds the pot of the epoch the hit counts in by hand: 6,000,000 $WIG.
+await boss.send(await boss.ix.fundBoost(admin.publicKey, 6_000_000n * 1_000_000n, wigMint, TOKEN_PROGRAM_ID));
+assert.equal((await getAccount(connection, pda.boostWig())).amount, 6_000_000n * 1_000_000n);
+// Both of the admin's treasury moves so far are in the public log, read back from the chain.
+const treasury = new TreasuryLog(join(dir, "keeper.db"));
+await treasury.sync(boss, admin.publicKey);
+assert.deepEqual(treasury.list().map((m) => [m.action, m.amount]), [["fundBoost", 6_000_000n * 1_000_000n], ["fundVault", 300n * SOL]]);
+console.log("treasury moves logged");
 assert.equal(variant(hit.status), "hit");
 assert(hit.hitTs.toNumber() >= hit.placedTs.toNumber() + 2, "hit counted before the minimum delay");
 // 1 SOL at 100% risk, 2x: pays the 2 SOL won.

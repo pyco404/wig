@@ -1,3 +1,4 @@
+import { shown, units } from "../src/treasury";
 import { confirm } from "@wig/client";
 import { Keeper } from "../src/keeper";
 import type { Feed } from "../src/feed";
@@ -21,8 +22,6 @@ import { OddsStore } from "../src/odds-store";
 import { PriceHistory } from "../src/history";
 import type { Outcome } from "../src/odds";
 import { PublicKey } from "@solana/web3.js";
-import { split } from "../src/distributor";
-import { checkQuote } from "../src/swap";
 import { SampleStore, toOnChain, twap } from "../src/twap";
 
 const every10 = (from: number, to: number, price: (ts: number) => number) =>
@@ -251,12 +250,14 @@ describe("Pyth", () => {
 });
 
 describe("token store and API", () => {
-  const row: TokenRow = { mint: "m", category: "new", launchpad: "stonkfun", via: "program", quoteMint: "q", quoteSymbol: "NVDAx", curve: null, liquidityUsd: 9000, listed: false };
+  const row: TokenRow = { mint: "m", category: "new", launchpad: "stonkfun", via: "program", quoteMint: "q", quoteSymbol: "NVDAx", curve: null, liquidityUsd: 9000, listed: false, created: 1_700_000_000 };
   it("keeps rows, listings, call times and the automatic list", () => {
     const s = new TokenStore(":memory:");
     s.put(row);
     s.setListed(["m"]);
     expect(s.all().get("m")).toEqual({ ...row, listed: true });
+    expect(s.ageHours("m", 1_700_000_000 + 7200)).toBe(2);
+    expect(s.ageHours("unknown", 1_700_000_000)).toBeNull();
     s.called("m", 10); s.called("m", 5);
     expect([...s.calls()]).toEqual([["m", 10]]);
     s.setAuto(["b", "a"]); s.setAuto(["z", "m"]);
@@ -444,8 +445,8 @@ describe("pricing young tokens", () => {
     return keeper;
   }
 
-  it("waits for 2 hours of price history", async () => {
-    expect(await (await keeperFor(HOUR)).odds(mint)).toEqual({ error: "It has 55 minutes of price history. Calls open once it has 2 hours of it." });
+  it("waits for an hour of price history", async () => {
+    expect(await (await keeperFor(HOUR)).odds(mint)).toEqual({ error: "It has 55 minutes of price history. Calls open once it has 1 hour of it." });
   });
   it("then quotes from the young-token bucket, capped at 0.25% of the vault", async () => {
     const odds = await (await keeperFor(5 * HOUR)).odds(mint);
@@ -454,27 +455,6 @@ describe("pricing young tokens", () => {
     const points = Object.values(odds.curves.up).flat();
     expect(points.length).toBeGreaterThan(0);
     expect(points.every((p) => BigInt(p.maxPayout) <= 250_000_000n)).toBe(true);
-  });
-});
-
-describe("fee swaps", () => {
-  it("splits into equal chunks that add up exactly", () => {
-    expect(split(10n, 3)).toEqual([3n, 3n, 4n]);
-    expect(split(6n, 1)).toEqual([6n]);
-    expect(split(2n, 6)).toEqual([2n]);
-    expect(split(0n, 6)).toEqual([]);
-    expect(split(-5n, 6)).toEqual([]);
-    expect(split(1_234_567_891n, 7).reduce((a, b) => a + b)).toBe(1_234_567_891n);
-  });
-  it("accepts quotes within 1% and refuses the rest", () => {
-    const quote = (over = {}) => ({ outAmount: "1000000", otherAmountThreshold: "990000", slippageBps: 100, priceImpactPct: "0.004", ...over });
-    expect(() => checkQuote(quote())).not.toThrow();
-    expect(() => checkQuote(quote({ priceImpactPct: "-0.002" }))).not.toThrow();
-    expect(() => checkQuote(quote({ slippageBps: 101 }))).toThrow("slippage");
-    expect(() => checkQuote(quote({ otherAmountThreshold: "970000" }))).toThrow("minimum output");
-    expect(() => checkQuote(quote({ outAmount: "0", otherAmountThreshold: "0" }))).toThrow();
-    expect(() => checkQuote(quote({ priceImpactPct: "0.0101" }))).toThrow("impact");
-    expect(() => checkQuote(quote({ priceImpactPct: "oops" }))).toThrow("impact");
   });
 });
 
@@ -591,4 +571,19 @@ it("holds every request back after a rate limit", async () => {
   }
   expect(at.length).toBe(3);
   expect(at[1] - at[0]).toBeGreaterThanOrEqual(990);
+});
+
+describe("treasury amounts", () => {
+  it("parses decimal amounts exactly, and shows them back", () => {
+    expect(units("1.5", 9)).toBe(1_500_000_000n);
+    expect(units("0.000000001", 9)).toBe(1n);
+    expect(units("2500000", 6)).toBe(2_500_000_000_000n);
+    expect(() => units("0", 9)).toThrow("above zero");
+    expect(() => units("1.0000001", 6)).toThrow("at most 6 decimals");
+    expect(() => units("-1", 9)).toThrow();
+    expect(() => units("1e3", 9)).toThrow();
+    expect(shown(1_500_000_000n, 9)).toBe("1.5");
+    expect(shown(1n, 9)).toBe("0.000000001");
+    expect(shown(2_000_000n, 6)).toBe("2");
+  });
 });

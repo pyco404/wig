@@ -1,5 +1,6 @@
 import { Connection } from "@solana/web3.js";
 import { serveApi } from "./api";
+import { TreasuryLog } from "./treasury";
 import { Chain } from "./chain";
 import { assertNotMainnet, assertPayoutLimits, config, loadKeypair } from "./config";
 import { geckoBars } from "./gecko";
@@ -42,5 +43,11 @@ const keeper = new Keeper({
 console.log(`Keeper ${chain.signer.publicKey} on ${config.rpcUrl}`);
 if (!["127.0.0.1", "localhost", "::1"].includes(config.apiHost) && !config.apiToken)
   throw new Error(`API_HOST is ${config.apiHost}: set KEEPER_API_TOKEN so only the app can use the API.`);
-serveApi({ tokens, odds, funding, chain, keeper }, config.apiPort, config.apiHost, config.apiToken);
+const treasury = new TreasuryLog(config.dbPath);
+serveApi({ tokens, odds, funding, chain, keeper, treasury }, config.apiPort, config.apiHost, config.apiToken);
+// The public record of treasury moves: every one is signed by the admin, so the admin's transactions are read.
+void keeper.every(60, "treasury", async () => {
+  const found = await treasury.sync(chain, (await chain.config()).admin);
+  if (found) console.log(`${new Date().toISOString()} ${found} new treasury move${found === 1 ? "" : "s"}`);
+});
 await keeper.run();
