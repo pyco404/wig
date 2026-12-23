@@ -1,7 +1,8 @@
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
-import { encodeQuote, pda, PROGRAM_ID, QUOTE_DOMAIN, quoteInstruction } from "@wig/client";
-import { DAY, Env, HOUR, sol } from "./env";
+import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import { encodeQuote, getProgram, idl, instructions, pda, PROGRAM_ID, QUOTE_DOMAIN, quoteInstruction, treasuryMoves } from "@wig/client";
+import { DAY, Env, HOUR, sol, wig } from "./env";
 
 const n = (v: { toString(): string }) => BigInt(v.toString());
 const MIN = 60;
@@ -289,55 +290,76 @@ describe("vault limits", () => {
   });
 });
 
-describe("the vault", () => {
-  it("takes deposits from anyone; only the admin withdraws, and never below what open calls could need", async () => {
+describe("the treasury", () => {
+  /** The treasury moves a transaction logged. */
+  const moves = (e: Env, res: { logs(): string[] }) => treasuryMoves(e.program, res.logs());
+
+  it("is funded only by the admin, and every deposit is logged", async () => {
     const e = await Env.create();
-    const [user, someone] = [e.wallet(), e.wallet()];
-    await e.send(someone, e.ix.deposit(someone.publicKey, sol(1)));
+    const someone = e.wallet();
+    await e.fails("Unauthorized", someone, e.ix.deposit(someone.publicKey, sol(1)));
+    await e.fails("ZeroAmount", e.admin, e.ix.deposit(e.admin.publicKey, 0n));
+    const res = await e.send(e.admin, e.ix.deposit(e.admin.publicKey, sol(1)));
     expect(e.capital()).toBe(sol(101));
+    expect(moves(e, res)).toEqual([{
+      action: "fundVault", admin: e.admin.publicKey.toBase58(), counterparty: e.admin.publicKey.toBase58(),
+      amount: sol(1), balance: sol(101), free: sol(101), ts: e.now(),
+    }]);
+  });
+
+  it("pays out to any address, any time, up to the free balance: capital less open liability", async () => {
+    const e = await Env.create();
+    const user = e.wallet();
+    const to = Keypair.generate().publicKey;
     await e.place(user);
+    // The open call could pay 0.75 SOL on top of its stake.
+    const liability = BigInt(e.house().openLiability.toString());
+    expect(liability).toBe(sol(0.75));
     await e.fails("Unauthorized", user, e.ix.withdraw(user.publicKey, sol(1), user.publicKey));
-    await e.fails("WouldUnderfund", e.admin, e.ix.withdraw(e.admin.publicKey, sol(101) - sol(0.75) + 1n, e.admin.publicKey));
-    await e.send(e.admin, e.ix.withdraw(e.admin.publicKey, sol(100), e.admin.publicKey));
-    expect(e.capital()).toBe(sol(1));
+    await e.fails("WouldUnderfund", e.admin, e.ix.withdraw(e.admin.publicKey, sol(100) - liability + 1n, to));
+    const res = await e.send(e.admin, e.ix.withdraw(e.admin.publicKey, sol(100) - liability, to));
+    expect(e.balance(to)).toBe(sol(100) - liability);
+    expect(moves(e, res)).toEqual([{
+      action: "withdrawVault", admin: e.admin.publicKey.toBase58(), counterparty: to.toBase58(),
+      amount: sol(100) - liability, balance: liability, free: 0n, ts: e.now(),
+    }]);
+    await e.fails("WouldUnderfund", e.admin, e.ix.withdraw(e.admin.publicKey, 1n, to));
     // What's left still covers the open call.
     expect(await e.hit(pda.call(user.publicKey, 1n))).toBe(sol(0.25) + sol(0.75));
   });
 
-  it("once a week, sends half of what's above the reserve target to the boost vault", async () => {
-    const e = await Env.create({ vault: 300 });
-    const anyone = e.wallet();
-    await e.fails("TooEarly", anyone, e.ix.sweepSurplus(anyone.publicKey));
-    e.advance(7 * DAY);
-    const before = e.spare(pda.boostVault());
-    await e.send(anyone, e.ix.sweepSurplus(anyone.publicKey));
-    // The target is at least 100 SOL: half of the other 200.
-    expect(e.spare(pda.boostVault()) - before).toBe(sol(100));
-    expect(e.capital()).toBe(sol(200));
-    await e.fails("TooEarly", anyone, e.ix.sweepSurplus(anyone.publicKey));
+  it("has no surplus sweep: nothing leaves the vault but payouts and the admin's withdrawals", () => {
+    expect("sweepSurplus" in instructions(getProgram(null as never))).toBe(false);
+    expect(idl.instructions.map((i) => i.name)).not.toContain("sweep_surplus");
   });
 
-  it("keeps twice the highest open liability of the last five weeks", async () => {
-    const e = await Env.create({ vault: 1_000 });
-    const user = e.wallet(1_000);
-    // 30 calls paying 10 SOL each, on different tokens: 300 SOL open at once.
-    const calls: PublicKey[] = [];
-    for (let i = 0; i < 30; i++) calls.push(await e.place(user, { mint: Keypair.generate().publicKey, stake: sol(5), risk: 100, multiplierBps: 20_000 }));
-    for (const c of calls) await e.settle(c, { refund: {} });
-    e.advance(7 * DAY);
-    await e.send(user, e.ix.sweepSurplus(user.publicKey));
-    // Target 600 SOL: half of the 400 above it.
-    expect(e.capital()).toBe(sol(800));
-    // Five weeks on, that peak no longer counts and the target is back to 100 SOL.
-    e.advance(35 * DAY);
-    await e.send(user, e.ix.sweepSurplus(user.publicKey));
-    expect(e.capital()).toBe(sol(450));
-  });
-
-  it("has nothing to sweep at or below the reserve target", async () => {
+  it("funds the boost pot with the admin's $WIG, and pays out only what isn't promised to winners", async () => {
     const e = await Env.create();
-    e.advance(7 * DAY);
-    await e.fails("NothingToSweep", e.admin, e.ix.sweepSurplus(e.admin.publicKey));
+    const someone = e.wallet();
+    const from = e.setWig(e.admin.publicKey, 10);
+    expect(from.equals(e.wig(e.admin))).toBe(true);
+    e.setWig(someone.publicKey, 10);
+    await e.fails("Unauthorized", someone, e.ix.fundBoost(someone.publicKey, wig(1), e.wigMint, TOKEN_PROGRAM_ID));
+    const funded = await e.send(e.admin, e.ix.fundBoost(e.admin.publicKey, wig(10), e.wigMint, TOKEN_PROGRAM_ID));
+    expect(e.wigBalance(pda.boostWig())).toBe(wig(10));
+    expect(moves(e, funded)).toEqual([{
+      action: "fundBoost", admin: e.admin.publicKey.toBase58(), counterparty: e.admin.publicKey.toBase58(),
+      amount: wig(10), balance: wig(10), free: wig(10), ts: e.now(),
+    }]);
+    // A funded epoch with a winner holds its pot for them: 4 of the 10 are promised.
+    await e.setReserved(wig(4));
+    const to = e.wallet();
+    e.setWig(to.publicKey, 0);
+    await e.fails("Unauthorized", someone, e.ix.withdrawBoost(someone.publicKey, wig(1), to.publicKey, e.wigMint, TOKEN_PROGRAM_ID));
+    await e.fails("BoostPromised", e.admin, e.ix.withdrawBoost(e.admin.publicKey, wig(6) + 1n, to.publicKey, e.wigMint, TOKEN_PROGRAM_ID));
+    const out = await e.send(e.admin, e.ix.withdrawBoost(e.admin.publicKey, wig(6), to.publicKey, e.wigMint, TOKEN_PROGRAM_ID));
+    expect(e.wigBalance(e.wig(to))).toBe(wig(6));
+    expect(e.wigBalance(pda.boostWig())).toBe(wig(4));
+    expect(moves(e, out)).toEqual([{
+      action: "withdrawBoost", admin: e.admin.publicKey.toBase58(), counterparty: to.publicKey.toBase58(),
+      amount: wig(6), balance: wig(4), free: 0n, ts: e.now(),
+    }]);
+    await e.fails("BoostPromised", e.admin, e.ix.withdrawBoost(e.admin.publicKey, 1n, to.publicKey, e.wigMint, TOKEN_PROGRAM_ID));
   });
 });
 

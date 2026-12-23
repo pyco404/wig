@@ -220,10 +220,16 @@ export class Env {
       this.ix.claimBoost(user.publicKey, call, epoch, this.wigMint, TOKEN_PROGRAM_ID));
     return BigInt(this.call(call).boostPaid.toString());
   }
-  /** Puts whole $WIG in the boost pot. */
+  /** Puts whole $WIG in the boost pot, the way the admin does. */
   async depositBoost(whole: number) {
-    const from = this.setWig(this.admin.publicKey, whole);
-    await this.send(this.admin, Promise.resolve(createTransferInstruction(from, pda.boostWig(), this.admin.publicKey, wig(whole))));
+    this.setWig(this.admin.publicKey, whole);
+    await this.send(this.admin, this.ix.fundBoost(this.admin.publicKey, wig(whole), this.wigMint, TOKEN_PROGRAM_ID));
+  }
+  /** Sets how much of the pot funded epochs have promised to winners, in raw $WIG. */
+  setReserved(raw: bigint) {
+    const key = pda.boostVault();
+    const data = this.program.coder.accounts.encode("boostVault", { ...this.boostVault(), reserved: new anchor.BN(raw.toString()) });
+    return data.then((d) => this.setAccount(key, PROGRAM_ID, d));
   }
   async closeAndFund(id: number) {
     this.setTime(Math.max(this.now(), this.epoch(id).endTs.toNumber()));

@@ -161,22 +161,19 @@ pub fn claim_boost(ctx: Context<ClaimBoost>) -> Result<()> {
 
 #[derive(Accounts)]
 pub struct SweepBoostSol<'info> {
-    /// The distribution wallet, or the admin.
+    /// The admin.
     pub signer: Signer<'info>,
-    #[account(
-        seeds = [CONFIG_SEED], bump = config.bump,
-        constraint = [config.admin, config.distributor].contains(signer.key) @ WigError::Unauthorized
-    )]
+    #[account(seeds = [CONFIG_SEED], bump = config.bump, constraint = config.admin == signer.key() @ WigError::Unauthorized)]
     pub config: Account<'info, Config>,
     #[account(mut, seeds = [BOOST_VAULT_SEED], bump = boost_vault.bump)]
     pub boost_vault: Account<'info, BoostVault>,
-    /// CHECK: chosen by the signer; normally the distribution wallet.
+    /// CHECK: chosen by the admin.
     #[account(mut)]
     pub destination: UncheckedAccount<'info>,
 }
 
-/// The vault's surplus share reaches the boost vault as SOL. This moves it to the distribution wallet to be swapped
-/// into $WIG. It can't touch the $WIG pot, which lives in another account.
+/// SOL left in the boost vault from the surplus sweeps of earlier versions, and rounding dust, to an address the admin
+/// chooses. It can't touch the $WIG pot, which lives in another account.
 pub fn sweep_boost_sol(ctx: Context<SweepBoostSol>) -> Result<()> {
     let vault = ctx.accounts.boost_vault.to_account_info();
     let spare = vault.lamports().saturating_sub(Rent::get()?.minimum_balance(vault.data_len()));

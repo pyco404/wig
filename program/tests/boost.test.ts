@@ -351,7 +351,7 @@ describe("boost", () => {
     await expect(e.send(winner, ix)).rejects.toThrow("ConstraintTokenOwner");
   });
 
-  it("SOL in the boost vault never counts as pot; only the admin and the distribution wallet can sweep it", async () => {
+  it("SOL in the boost vault never counts as pot; only the admin can sweep it", async () => {
     const { e, winner } = await won(1 * M);
     await e.send(e.admin, SystemProgram.transfer({ fromPubkey: e.admin.publicKey, toPubkey: pda.boostVault(), lamports: sol(2) }));
     await e.closeAndFund(0);
@@ -360,12 +360,12 @@ describe("boost", () => {
     await e.fails("Unauthorized", winner, e.ix.sweepBoostSol(winner.publicKey, winner.publicKey));
     await e.send(e.admin, e.ix.sweepBoostSol(e.admin.publicKey, wallet));
     expect(e.balance(wallet)).toBe(sol(2));
+    // The old distribution wallet can't, even when it's still in the config.
     const distributor = e.wallet();
-    await e.fails("Unauthorized", distributor, e.ix.sweepBoostSol(distributor.publicKey, distributor.publicKey));
-    await e.fails("Unauthorized", distributor, e.ix.updateConfig(distributor.publicKey, { distributor: distributor.publicKey }));
     await e.send(e.admin, e.ix.updateConfig(e.admin.publicKey, { distributor: distributor.publicKey }));
     await e.send(e.admin, SystemProgram.transfer({ fromPubkey: e.admin.publicKey, toPubkey: pda.boostVault(), lamports: sol(1) }));
-    await e.send(distributor, e.ix.sweepBoostSol(distributor.publicKey, wallet));
+    await e.fails("Unauthorized", distributor, e.ix.sweepBoostSol(distributor.publicKey, distributor.publicKey));
+    await e.send(e.admin, e.ix.sweepBoostSol(e.admin.publicKey, wallet));
     expect(e.balance(wallet)).toBe(sol(3));
     await e.fails("NothingToSweep", e.admin, e.ix.sweepBoostSol(e.admin.publicKey, wallet));
   });

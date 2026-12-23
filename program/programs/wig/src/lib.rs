@@ -48,14 +48,21 @@ pub mod wig {
     pub fn update_house(ctx: Context<UpdateHouse>, params: HouseParams) -> Result<()> {
         instructions::update_house(ctx, params)
     }
+    /// Fund vault. Admin only.
     pub fn deposit(ctx: Context<Deposit>, amount: u64) -> Result<()> {
         instructions::deposit(ctx, amount)
     }
+    /// Withdraw from vault, up to the free balance. Admin only.
     pub fn withdraw(ctx: Context<Withdraw>, amount: u64) -> Result<()> {
         instructions::withdraw(ctx, amount)
     }
-    pub fn sweep_surplus(ctx: Context<SweepSurplus>) -> Result<()> {
-        instructions::sweep_surplus(ctx)
+    /// Fund boost with $WIG. Admin only.
+    pub fn fund_boost(ctx: Context<FundBoost>, amount: u64) -> Result<()> {
+        instructions::fund_boost(ctx, amount)
+    }
+    /// Withdraw $WIG from boost, up to what isn't promised to winners. Admin only.
+    pub fn withdraw_boost(ctx: Context<WithdrawBoost>, amount: u64) -> Result<()> {
+        instructions::withdraw_boost(ctx, amount)
     }
     pub fn place_call(ctx: Context<PlaceCall>, nonce: u64) -> Result<()> {
         instructions::place_call(ctx, nonce)

@@ -471,6 +471,9 @@ export type Wig = {
     },
     {
       "name": "deposit",
+      "docs": [
+        "Fund vault. Admin only."
+      ],
       "discriminator": [
         242,
         35,
@@ -483,9 +486,30 @@ export type Wig = {
       ],
       "accounts": [
         {
-          "name": "signer",
+          "name": "admin",
           "writable": true,
-          "signer": true
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
         },
         {
           "name": "house",
@@ -583,6 +607,116 @@ export type Wig = {
         }
       ],
       "args": []
+    },
+    {
+      "name": "fundBoost",
+      "docs": [
+        "Fund boost with $WIG. Admin only."
+      ],
+      "discriminator": [
+        42,
+        54,
+        49,
+        172,
+        89,
+        223,
+        51,
+        129
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "boostVault",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  111,
+                  111,
+                  115,
+                  116,
+                  95,
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "wigMint",
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "boostWig",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  111,
+                  111,
+                  115,
+                  116,
+                  95,
+                  119,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "adminWig",
+          "docs": [
+            "The admin's own $WIG."
+          ],
+          "writable": true
+        },
+        {
+          "name": "tokenProgram"
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
     },
     {
       "name": "fundEpoch",
@@ -1618,7 +1752,7 @@ export type Wig = {
         {
           "name": "signer",
           "docs": [
-            "The distribution wallet, or the admin."
+            "The admin."
           ],
           "signer": true
         },
@@ -1667,68 +1801,6 @@ export type Wig = {
         {
           "name": "destination",
           "writable": true
-        }
-      ],
-      "args": []
-    },
-    {
-      "name": "sweepSurplus",
-      "discriminator": [
-        144,
-        67,
-        197,
-        177,
-        218,
-        200,
-        50,
-        24
-      ],
-      "accounts": [
-        {
-          "name": "signer",
-          "signer": true
-        },
-        {
-          "name": "house",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  104,
-                  111,
-                  117,
-                  115,
-                  101
-                ]
-              }
-            ]
-          }
-        },
-        {
-          "name": "boostVault",
-          "writable": true,
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  98,
-                  111,
-                  111,
-                  115,
-                  116,
-                  95,
-                  118,
-                  97,
-                  117,
-                  108,
-                  116
-                ]
-              }
-            ]
-          }
         }
       ],
       "args": []
@@ -1903,6 +1975,9 @@ export type Wig = {
     },
     {
       "name": "withdraw",
+      "docs": [
+        "Withdraw from vault, up to the free balance. Admin only."
+      ],
       "discriminator": [
         183,
         18,
@@ -1960,6 +2035,116 @@ export type Wig = {
         {
           "name": "destination",
           "writable": true
+        }
+      ],
+      "args": [
+        {
+          "name": "amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "withdrawBoost",
+      "docs": [
+        "Withdraw $WIG from boost, up to what isn't promised to winners. Admin only."
+      ],
+      "discriminator": [
+        59,
+        112,
+        8,
+        129,
+        56,
+        85,
+        199,
+        198
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "boostVault",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  111,
+                  111,
+                  115,
+                  116,
+                  95,
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "wigMint",
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "boostWig",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  111,
+                  111,
+                  115,
+                  116,
+                  95,
+                  119,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "destination",
+          "docs": [
+            "Any $WIG account: the admin picks whose."
+          ],
+          "writable": true
+        },
+        {
+          "name": "tokenProgram"
         }
       ],
       "args": [
@@ -2130,16 +2315,16 @@ export type Wig = {
       ]
     },
     {
-      "name": "surplusSwept",
+      "name": "treasuryMoved",
       "discriminator": [
-        10,
-        228,
-        130,
-        83,
-        221,
-        240,
-        210,
-        32
+        111,
+        230,
+        59,
+        244,
+        40,
+        162,
+        27,
+        123
       ]
     }
   ],
@@ -2343,6 +2528,16 @@ export type Wig = {
       "code": 6039,
       "name": "notLegacy",
       "msg": "Not a leftover account from rounds, or it still holds funds"
+    },
+    {
+      "code": 6040,
+      "name": "zeroAmount",
+      "msg": "The amount must be above zero"
+    },
+    {
+      "code": 6041,
+      "name": "boostPromised",
+      "msg": "That $WIG is promised to winners who haven't claimed yet"
     }
   ],
   "types": [
@@ -2491,8 +2686,7 @@ export type Wig = {
     {
       "name": "boostVault",
       "docs": [
-        "Bookkeeping for the boost pot. The $WIG itself is in the `boost_wig` token account.",
-        "The vault's surplus share lands here as SOL, for the distribution wallet to swap into $WIG."
+        "Bookkeeping for the boost pot. The $WIG itself is in the `boost_wig` token account."
       ],
       "type": {
         "kind": "struct",
@@ -2847,7 +3041,7 @@ export type Wig = {
           {
             "name": "distributor",
             "docs": [
-              "Swaps the boost vault's SOL to $WIG. May sweep that SOL, and nothing else."
+              "Unused since the admin funds the boost pot by hand."
             ],
             "type": "pubkey"
           },
@@ -3040,6 +3234,9 @@ export type Wig = {
           },
           {
             "name": "lastSweepTs",
+            "docs": [
+              "Unused since surplus sweeps were removed: the admin moves the treasury by hand."
+            ],
             "type": "i64"
           },
           {
@@ -3074,7 +3271,7 @@ export type Wig = {
           {
             "name": "totalSwept",
             "docs": [
-              "Sent to the boost vault as the surplus share."
+              "Sent to the boost vault by the surplus sweeps of earlier versions."
             ],
             "type": "u64"
           },
@@ -3137,7 +3334,7 @@ export type Wig = {
           {
             "name": "surplusShareBps",
             "docs": [
-              "Share of the capital above the reserve target that each sweep sends to the boost vault."
+              "Unused since surplus sweeps were removed."
             ],
             "type": "u16"
           },
@@ -3210,17 +3407,66 @@ export type Wig = {
       }
     },
     {
-      "name": "surplusSwept",
+      "name": "treasuryAction",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "fundVault"
+          },
+          {
+            "name": "withdrawVault"
+          },
+          {
+            "name": "fundBoost"
+          },
+          {
+            "name": "withdrawBoost"
+          }
+        ]
+      }
+    },
+    {
+      "name": "treasuryMoved",
+      "docs": [
+        "Every admin move of the treasury. The vault's amounts are lamports, the boost pot's raw $WIG. `counterparty` is who",
+        "paid in (the admin) or who received. `balance` and `free` are after the move: the vault's capital (less rent and open",
+        "stakes) and what of it is above the open liability; the pot's $WIG and what of it isn't promised to winners."
+      ],
       "type": {
         "kind": "struct",
         "fields": [
+          {
+            "name": "action",
+            "type": {
+              "defined": {
+                "name": "treasuryAction"
+              }
+            }
+          },
+          {
+            "name": "admin",
+            "type": "pubkey"
+          },
+          {
+            "name": "counterparty",
+            "type": "pubkey"
+          },
           {
             "name": "amount",
             "type": "u64"
           },
           {
-            "name": "reserveTarget",
+            "name": "balance",
             "type": "u64"
+          },
+          {
+            "name": "free",
+            "type": "u64"
+          },
+          {
+            "name": "ts",
+            "type": "i64"
           }
         ]
       }

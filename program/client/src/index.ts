@@ -1,7 +1,7 @@
 import * as anchor from "@coral-xyz/anchor";
 import { Buffer } from "buffer";
 import { Ed25519Program, PublicKey, SystemProgram, SYSVAR_INSTRUCTIONS_PUBKEY, type AccountInfo, type Connection, type TransactionInstruction } from "@solana/web3.js";
-import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import { ASSOCIATED_TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import idl from "./idl.json" with { type: "json" };
 import type { Wig } from "./idl-types";
 
@@ -220,11 +220,22 @@ export function instructions(program: WigProgram) {
         .accountsStrict({ admin, config }).instruction(),
     initHouse: (admin: PublicKey) => m.initHouse().accountsStrict({ admin, config, house, systemProgram: system }).instruction(),
     updateHouse: (admin: PublicKey, params: HouseParams) => m.updateHouse(params).accountsStrict({ admin, config, house }).instruction(),
-    deposit: (signer: PublicKey, amount: bigint) =>
-      m.deposit(lamports(amount)).accountsStrict({ signer, house, systemProgram: system }).instruction(),
+    /** Fund vault: lamports from the admin's wallet. */
+    deposit: (admin: PublicKey, amount: bigint) =>
+      m.deposit(lamports(amount)).accountsStrict({ admin, config, house, systemProgram: system }).instruction(),
+    /** Withdraw from vault: lamports to any address, up to the free balance. */
     withdraw: (admin: PublicKey, amount: bigint, destination: PublicKey) =>
       m.withdraw(lamports(amount)).accountsStrict({ admin, config, house, destination }).instruction(),
-    sweepSurplus: (signer: PublicKey) => m.sweepSurplus().accountsStrict({ signer, house, boostVault }).instruction(),
+    /** Fund boost: raw $WIG from the admin's own $WIG account. */
+    fundBoost: (admin: PublicKey, amount: bigint, wigMint: PublicKey, tokenProgram: PublicKey) =>
+      m.fundBoost(lamports(amount)).accountsStrict({
+        admin, config, boostVault, wigMint, boostWig: pda.boostWig(), adminWig: wigAta(wigMint, admin, tokenProgram), tokenProgram,
+      }).instruction(),
+    /** Withdraw from boost: raw $WIG to `owner`'s $WIG account, which must exist (see `wigAccountFor`). */
+    withdrawBoost: (admin: PublicKey, amount: bigint, owner: PublicKey, wigMint: PublicKey, tokenProgram: PublicKey) =>
+      m.withdrawBoost(lamports(amount)).accountsStrict({
+        admin, config, boostVault, wigMint, boostWig: pda.boostWig(), destination: wigAta(wigMint, owner, tokenProgram), tokenProgram,
+      }).instruction(),
     /** Goes right after `quoteInstruction`. `wigMint`: only if the wallet has a holding account; its $WIG then counts for boost. */
     placeCall: (q: Quote, wigMint: PublicKey | null) =>
       m.placeCall(lamports(q.nonce)).accountsStrict({
@@ -275,7 +286,7 @@ export function instructions(program: WigProgram) {
         holding: pda.holding(user), boostClaim: pda.boostClaim(epochId, user), wigMint,
         boostWig: pda.boostWig(), userWig: wigAta(wigMint, user, tokenProgram), tokenProgram, systemProgram: system,
       }).instruction(),
-    /** `signer`: the distribution wallet, or the admin. */
+    /** The boost vault's leftover SOL to an address the admin chooses. */
     sweepBoostSol: (signer: PublicKey, destination: PublicKey) =>
       m.sweepBoostSol().accountsStrict({ signer, config, boostVault, destination }).instruction(),
     expireEpoch: (signer: PublicKey, id: number) =>
@@ -284,6 +295,33 @@ export function instructions(program: WigProgram) {
     closeLegacy: (admin: PublicKey, target: PublicKey, destination: PublicKey, round: PublicKey | null = null) =>
       m.closeLegacy().accountsStrict({ admin, config, target, destination, round }).instruction(),
   } satisfies Record<string, (...args: never[]) => Promise<TransactionInstruction>>;
+}
+
+/** Creates `owner`'s $WIG account if it doesn't exist yet, paid by `payer`. Goes before `withdrawBoost`. */
+export const wigAccountFor = (payer: PublicKey, owner: PublicKey, wigMint: PublicKey, tokenProgram: PublicKey): TransactionInstruction =>
+  createAssociatedTokenAccountIdempotentInstruction(payer, wigAta(wigMint, owner, tokenProgram), owner, wigMint, tokenProgram);
+
+export type TreasuryActionName = "fundVault" | "withdrawVault" | "fundBoost" | "withdrawBoost";
+/**
+ * One admin move of the treasury, from a TreasuryMoved event. Vault amounts are lamports, boost amounts raw $WIG.
+ * `balance` and `free` are after the move.
+ */
+export type TreasuryMove = {
+  action: TreasuryActionName; admin: string; counterparty: string; amount: bigint; balance: bigint; free: bigint; ts: number;
+};
+
+/** The treasury moves in a transaction's log messages. */
+export function treasuryMoves(program: WigProgram, logs: string[]): TreasuryMove[] {
+  const out: TreasuryMove[] = [];
+  for (const e of new anchor.EventParser(PROGRAM_ID, new anchor.BorshCoder(program.idl)).parseLogs(logs)) {
+    if (e.name !== "treasuryMoved") continue;
+    const d = e.data as { action: object; admin: PublicKey; counterparty: PublicKey; amount: anchor.BN; balance: anchor.BN; free: anchor.BN; ts: anchor.BN };
+    out.push({
+      action: variant<TreasuryActionName>(d.action), admin: d.admin.toBase58(), counterparty: d.counterparty.toBase58(),
+      amount: BigInt(d.amount.toString()), balance: BigInt(d.balance.toString()), free: BigInt(d.free.toString()), ts: d.ts.toNumber(),
+    });
+  }
+  return out;
 }
 
 /** Lamport value of a raw $WIG amount, rounded the way the program does. */

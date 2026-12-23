@@ -20,7 +20,7 @@ pub struct Config {
     pub max_boost_per_epoch: u64,
     /// Unused since calls replaced rounds.
     pub unused_win_fee_bps: u16,
-    /// Swaps the boost vault's SOL to $WIG. May sweep that SOL, and nothing else.
+    /// Unused since the admin funds the boost pot by hand.
     pub distributor: Pubkey,
     /// Unused since calls replaced rounds.
     pub unused_move_caps: [u16; 10],
@@ -59,6 +59,7 @@ pub struct House {
     pub peaks: [u64; 5],
     /// The week the newest entry in `peaks` belongs to.
     pub peak_week: i64,
+    /// Unused since surplus sweeps were removed: the admin moves the treasury by hand.
     pub last_sweep_ts: i64,
     /// All-time, over settled calls.
     pub calls: u64,
@@ -68,7 +69,7 @@ pub struct House {
     /// Payouts to calls that hit, and the at-risk of those calls, which was part of them.
     pub total_paid: u64,
     pub total_hit_at_risk: u64,
-    /// Sent to the boost vault as the surplus share.
+    /// Sent to the boost vault by the surplus sweeps of earlier versions.
     pub total_swept: u64,
     pub deposited: u64,
     pub withdrawn: u64,
@@ -87,7 +88,7 @@ pub struct HouseParams {
     /// The reserve target is the larger of this and `reserve_multiple_pct` of the 5-week peak open liability.
     pub min_reserve: u64,
     pub reserve_multiple_pct: u16,
-    /// Share of the capital above the reserve target that each sweep sends to the boost vault.
+    /// Unused since surplus sweeps were removed.
     pub surplus_share_bps: u16,
     pub sweep_interval: i64,
     /// A hit only counts this long after the call was placed.
@@ -213,7 +214,6 @@ pub struct BoostClaim {
 }
 
 /// Bookkeeping for the boost pot. The $WIG itself is in the `boost_wig` token account.
-/// The vault's surplus share lands here as SOL, for the distribution wallet to swap into $WIG.
 #[account]
 #[derive(InitSpace)]
 pub struct BoostVault {

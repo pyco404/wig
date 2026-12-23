@@ -82,4 +82,8 @@ pub enum WigError {
     WouldUnderfund,
     #[msg("Not a leftover account from rounds, or it still holds funds")]
     NotLegacy,
+    #[msg("The amount must be above zero")]
+    ZeroAmount,
+    #[msg("That $WIG is promised to winners who haven't claimed yet")]
+    BoostPromised,
 }
