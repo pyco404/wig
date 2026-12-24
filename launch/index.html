@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>wig.fun · Mainnet countdown</title>
+  <meta name="description" content="Call where new Solana launches are going. wig.fun goes live on Solana mainnet soon. Play on devnet now.">
+  <meta name="theme-color" content="#0E0F12">
+  <meta property="og:title" content="wig.fun · Where's It Going?">
+  <meta property="og:description" content="Call where new Solana launches are going. Mainnet countdown is on.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="wig.fun">
+  <meta property="og:image" content="https://trywig.fun/brand/og-image.png?v=2">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://trywig.fun/brand/og-image.png?v=2">
+  <link rel="icon" href="brand/favicon-32.png?v=3" sizes="32x32" type="image/png">
+  <link rel="icon" href="brand/wig-logo.svg?v=3" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="brand/apple-touch-icon.png?v=3">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&family=JetBrains+Mono:wght@500;700&family=Space+Grotesk:wght@700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #0e0f12; --panel: #15171c; --line: #23262d; --ink: #f2f2f0; --muted: #9a9ea8; --accent: #f2c94c; --up: #5be3a0;
+      color-scheme: dark;
+    }
+    * { box-sizing: border-box; margin: 0; }
+    html, body { height: 100%; }
+    body {
+      background: var(--bg); color: var(--ink); font: 16px/1.5 Inter, system-ui, sans-serif; -webkit-font-smoothing: antialiased;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 40px;
+      min-height: 100svh; padding: max(32px, env(safe-area-inset-top)) 20px max(32px, env(safe-area-inset-bottom));
+      background-image: radial-gradient(ellipse 60% 40% at 50% 0%, rgba(242, 201, 76, 0.10), transparent 70%);
+    }
+    header { display: flex; flex-direction: column; align-items: center; gap: 20px; text-align: center; }
+    header img { width: 72px; height: 72px; }
+    .brand { font: 700 15px/1 "JetBrains Mono", monospace; color: var(--muted); letter-spacing: 0.04em; }
+    h1 { font: 700 clamp(30px, 6vw, 52px)/1.1 "Space Grotesk", sans-serif; max-width: 16ch; text-wrap: balance; }
+    h1 span { color: var(--accent); }
+    .clock { display: grid; grid-template-columns: repeat(3, auto); gap: 10px; }
+    .unit {
+      background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+      min-width: clamp(84px, 22vw, 132px); padding: 18px 12px 14px; text-align: center;
+    }
+    .unit b { display: block; font: 700 clamp(40px, 10vw, 72px)/1 "JetBrains Mono", monospace; font-variant-numeric: tabular-nums; }
+    .unit small { display: block; margin-top: 8px; font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+    .label { font: 500 15px/1 "JetBrains Mono", monospace; color: var(--accent); text-align: center; margin-bottom: 14px; letter-spacing: 0.04em; }
+    .when { margin-top: 14px; text-align: center; font-size: 14px; color: var(--muted); }
+    .live { display: none; font: 700 clamp(28px, 6vw, 44px)/1.2 "Space Grotesk", sans-serif; color: var(--up); text-align: center; }
+    body.done .clock, body.done .label { display: none; }
+    body.done .live { display: block; }
+    footer { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
+    footer p { color: var(--muted); font-size: 15px; max-width: 42ch; }
+    .play {
+      display: inline-flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 22px; border-radius: 999px;
+      background: var(--accent); color: #0e0f12; font-weight: 600; text-decoration: none;
+    }
+    .play:hover { background: #f5d46b; }
+    .play:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+  </style>
+</head>
+<body>
+  <header>
+    <img src="brand/wig-logo.svg?v=2" alt="" width="72" height="72">
+    <p class="brand">wig.fun · Where's It Going?</p>
+    <h1>Call where new Solana launches are <span>going.</span></h1>
+  </header>
+
+  <main aria-labelledby="label">
+    <p class="label" id="label">Mainnet launches in</p>
+    <div class="clock" role="timer" aria-live="off">
+      <div class="unit"><b id="h">24</b><small>hours</small></div>
+      <div class="unit"><b id="m">00</b><small>minutes</small></div>
+      <div class="unit"><b id="s">00</b><small>seconds</small></div>
+    </div>
+    <p class="live">Mainnet is launching now.</p>
+    <p class="when" id="when"></p>
+  </main>
+
+  <footer>
+    <p>Pick a token, call how far it goes and by when. The further it goes, the more you win, and you never lose more than you put at risk.</p>
+    <a class="play" href="https://devnet.trywig.fun">Play on devnet now →</a>
+  </footer>
+
+  <script>
+    // The launch moment, in UTC. Change this one line to move the countdown.
+    const LAUNCH = Date.parse("2026-12-25T21:30:00Z");
+
+    const pad = (n) => String(n).padStart(2, "0");
+    const [h, m, s] = ["h", "m", "s"].map((id) => document.getElementById(id));
+    document.getElementById("when").textContent = new Date(LAUNCH).toLocaleString(undefined, {
+      weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZoneName: "short",
+    });
+    function tick() {
+      const left = Math.max(0, Math.floor((LAUNCH - Date.now()) / 1000));
+      h.textContent = pad(Math.floor(left / 3600));
+      m.textContent = pad(Math.floor((left % 3600) / 60));
+      s.textContent = pad(left % 60);
+      if (left === 0) { document.body.classList.add("done"); return; }
+      setTimeout(tick, 1000 - (Date.now() % 1000));
+    }
+    tick();
+  </script>
+</body>
+</html>
