@@ -21,14 +21,35 @@ export type Rules = { minAgeMinutes: number; maxAgeDays: number; minLiquidityUsd
  * Splits tokens into new and established, busiest first over 24 hours. Liquidity is only a first cut here,
  * at half the limit: Jupiter counts it differently from the keeper, which measures it properly afterwards.
  */
-export function shortlist(tokens: JupiterToken[], now: number, rules: Rules): { fresh: JupiterToken[]; established: JupiterToken[] } {
-  const usable = tokens.filter((t) => !MAJORS[t.id] && !isStable(t)).sort((a, b) => volume(b) - volume(a));
+/** A market cap this many times the token's liquidity can't be traded at: someone owns nearly all of a thin token. */
+export const MAX_MCAP_TO_LIQUIDITY = 500;
+
+/** Why a token's market cap can't be trusted, or null. Majors aren't checked. */
+export function suspect(t: JupiterToken): string | null {
+  if (!t.circSupply || t.mcap === undefined) return "market cap from unverified supply: no circulating supply";
+  if (t.audit?.mintAuthorityDisabled !== true) return "market cap from unverified supply: more can still be minted";
+  const liquidity = t.liquidity ?? 0;
+  if (liquidity > 0 && t.mcap / liquidity > MAX_MCAP_TO_LIQUIDITY) return `market cap ${Math.round(t.mcap / liquidity)}x its liquidity`;
+  return null;
+}
+
+export type Flagged = { token: JupiterToken; reason: string };
+
+export function shortlist(tokens: JupiterToken[], now: number, rules: Rules): { fresh: JupiterToken[]; established: JupiterToken[]; flagged: Flagged[] } {
+  const flagged: Flagged[] = [];
+  const sane = (t: JupiterToken) => {
+    const reason = suspect(t);
+    if (reason) flagged.push({ token: t, reason });
+    return !reason;
+  };
+  const usable = tokens.filter((t) => !MAJORS[t.id] && !isStable(t)).filter(sane).sort((a, b) => volume(b) - volume(a));
   const fresh = aged(usable, now, rules);
   const isNew = new Set(aged(usable, now, { ...rules, minAgeMinutes: 0 }));
   const deep = (least: number) => (t: JupiterToken) => (t.liquidity ?? 0) >= least / 2;
   return {
     fresh: fresh.filter(deep(rules.minLiquidityUsd)),
     established: usable.filter((t) => t.firstPool && !isNew.has(t) && volume(t) >= rules.establishedVolumeUsd).filter(deep(rules.establishedLiquidityUsd)),
+    flagged,
   };
 }
 

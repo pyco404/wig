@@ -48,6 +48,7 @@ const sol = (v: { toString(): string } | bigint) => Number(v.toString()) / 1e9;
 
 /**
  * GET /tokens: what the keeper knows about each token.
+ * GET /flagged: tokens left out of the listing because their market cap can't be trusted, for review.
  * GET /check?mint=: whether a token can be called, and if not, why.
  * GET /odds?mint=: the target slider for each side and deadline.
  * POST /quote: a transaction placing one call on signed terms, for the caller to sign.
@@ -87,6 +88,7 @@ export function serveApi(deps: { tokens: TokenStore; odds: OddsStore; funding: F
       if (route === "GET /health") return reply(200, { ok: true });
       if (!allowed(req)) return reply(401, { error: "Unauthorized" });
       if (route === "GET /tokens") return reply(200, [...tokens.all().values()].map(toPublic));
+      if (route === "GET /flagged") return reply(200, tokens.flagged());
       if (route === "GET /check") {
         const v = await keeper.check(key(url.searchParams.get("mint")).toBase58());
         return reply(200, v.ok ? { ok: true, token: toPublic(v.token) } : v);

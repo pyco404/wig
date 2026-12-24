@@ -146,6 +146,8 @@ The keeper logs every quote it signs and every call's result in `DB_PATH`, for t
 curl -H "Authorization: Bearer $KEEPER_API_TOKEN" https://<keeper>/report
 ```
 
+**Flagged tokens:** a token whose market cap can't be trusted stays out of the lists: more than 500× its liquidity (an $8B pump.fun token on $3M of liquidity, say), no known circulating supply, or a mint that can still create more. Majors aren't checked. The keeper logs each one the first time it sees it and keeps them in `DB_PATH` for review: `GET /flagged` (with the API token when hosted) lists them with the reason, market cap and liquidity.
+
 **Young-token report:** `pnpm report:young` (in `/keeper`) re-runs the backtest on new launches only, in two buckets as the keeper prices them: 1–24h (the young-token bucket) and 1–15 days (market-cap tiers). It downloads 5-minute candles for every launch of the last 45 days that the keeper and the 30-day download have seen (`backtest/launches.ts`, into `backtest/launches.db`; it resumes if stopped, and takes about an hour the first time), then prices them walk-forward and writes `backtest/report-young.md`: shown chance against hit rate and vault P&L by bucket, direction, age, deadline and market cap, then what-ifs for tuning, with the edge changed and with other per-call payout caps. To add the keeper's own calls on new launches, point it at a copy of the keeper's database: `KEEPER_DB=path/to/keeper.db npx tsx backtest/young.ts`. `LAUNCH_DAYS` and `LAUNCHES` change the sample (45 days, 200 launches).
 
 ### Treasury

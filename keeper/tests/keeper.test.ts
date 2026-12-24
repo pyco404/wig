@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { byDepth, doubtful, type Pair } from "../src/dexscreener";
 import { divergence, vet } from "../src/feed";
 import type { JupiterToken } from "../src/jupiter";
-import { isLiquid, isStable, shortlist, trackedSet } from "../src/listing";
+import { isLiquid, isStable, shortlist, suspect, trackedSet } from "../src/listing";
 import { curveUsd, decodeCurve, reserveUsd } from "../src/curves";
 import { identify, LAUNCHLAB_PROGRAM, DBC_PROGRAM, PUMP_PROGRAM, ETCHY_PROGRAM } from "../src/launchpads";
 import { readMint } from "../src/mainnet";
@@ -101,6 +101,7 @@ describe("token lists", () => {
   const DAY_MIN = 24 * 60;
   const token = (id: string, over: Partial<JupiterToken> = {}, ageMin = 60): JupiterToken => ({
     id, symbol: "X", decimals: 6, liquidity: 10_000, usdPrice: 0.01, stats24h: { buyVolume: 200_000, sellVolume: 100_000, priceChange: 5 },
+    mcap: 1_000_000, circSupply: 1e8, audit: { mintAuthorityDisabled: true },
     firstPool: { createdAt: new Date((now - ageMin * 60) * 1000).toISOString() }, ...over,
   });
   const run = (...t: JupiterToken[]) => {
@@ -121,6 +122,25 @@ describe("token lists", () => {
   it("puts the busiest first", () => {
     const vol = (id: string, v: number) => token(id, { stats24h: { buyVolume: v, sellVolume: v } });
     expect(run(vol("a", 1), vol("b", 3), vol("c", 2)).fresh).toEqual(["b", "c", "a"]);
+  });
+  it("leaves out market caps that can't be trusted, and says why", () => {
+    const r = shortlist([token("ok"), token("usff", { liquidity: 2_890_000, mcap: 8.06e9 }), token("edge", { mcap: 5_000_000 }),
+      token("nosupply", { circSupply: undefined }), token("mintable", { audit: { mintAuthorityDisabled: false } })],
+    now, { minAgeMinutes: 30, maxAgeDays: 30, minLiquidityUsd: 8000, establishedLiquidityUsd: 500_000, establishedVolumeUsd: 250_000 });
+    expect(r.fresh.map((x) => x.id)).toEqual(["ok", "edge"]);
+    expect(r.flagged.map((f) => [f.token.id, f.reason])).toEqual([
+      ["usff", "market cap 2789x its liquidity"],
+      ["nosupply", "market cap from unverified supply: no circulating supply"],
+      ["mintable", "market cap from unverified supply: more can still be minted"],
+    ]);
+    expect(suspect(token("x", { liquidity: 10_000, mcap: 5_000_001 }))).toBe("market cap 500x its liquidity");
+  });
+  it("keeps flagged tokens for review, and reports only new ones", () => {
+    const store = new TokenStore(":memory:");
+    const row = { mint: "m1", symbol: "USFF", reason: "market cap 2789x its liquidity", mcapUsd: 8.06e9, liquidityUsd: 2.89e6 };
+    expect(store.flag([row], 100)).toEqual(["m1"]);
+    expect(store.flag([row, { ...row, mint: "m2" }], 200)).toEqual(["m2"]);
+    expect(store.flagged().find((f) => f.mint === "m1")).toMatchObject({ symbol: "USFF", first_seen: 100, last_seen: 200, mcap_usd: 8.06e9 });
   });
   it("a token passing through $1 isn't a stablecoin", () => {
     expect(isStable(token("x", { usdPrice: 1.001, stats24h: { priceChange: 8 } }))).toBe(false);

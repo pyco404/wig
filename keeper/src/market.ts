@@ -152,7 +152,13 @@ export class LiveMarket implements Market {
 
   async candidates() {
     const { minLiquidityUsd, establishedLiquidityUsd } = this.cfg;
-    const { fresh, established } = shortlist(await popularTokens(), Date.now() / 1000, this.cfg);
+    const { fresh, established, flagged } = shortlist(await popularTokens(), Date.now() / 1000, this.cfg);
+    const added = this.store.flag(flagged.map(({ token: t, reason }) => ({
+      mint: t.id, symbol: t.symbol, reason, mcapUsd: t.mcap ?? t.fdv ?? null, liquidityUsd: t.liquidity ?? null,
+    })), Math.floor(Date.now() / 1000));
+    for (const { token: t, reason } of flagged.filter((f) => added.includes(f.token.id))) {
+      console.log(`${new Date().toISOString()} flagged $${t.symbol} ${t.id}: ${reason}. Left out of the listing; GET /flagged lists them.`);
+    }
     // In batches that are saved as they finish, because looking up a launchpad takes several requests.
     const deep = async (tokens: JupiterToken[], category: Category, least: number) => {
       const out: string[] = [];

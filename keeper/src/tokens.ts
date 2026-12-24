@@ -26,7 +26,9 @@ export class TokenStore {
       mint TEXT PRIMARY KEY, category TEXT NOT NULL, launchpad TEXT, via TEXT NOT NULL, quote_mint TEXT, quote_asset TEXT,
       curve TEXT, liquidity_usd REAL, listed INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS calls (mint TEXT PRIMARY KEY, last_ts INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS auto_tracked (mint TEXT PRIMARY KEY, rank INTEGER NOT NULL)`);
+      CREATE TABLE IF NOT EXISTS auto_tracked (mint TEXT PRIMARY KEY, rank INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS flagged (mint TEXT PRIMARY KEY, symbol TEXT NOT NULL, reason TEXT NOT NULL,
+        mcap_usd REAL, liquidity_usd REAL, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL)`);
     const columns = (this.db.prepare("PRAGMA table_info(tokens)").all() as { name: string }[]).map((c) => c.name);
     if (!columns.includes("created")) this.db.exec("ALTER TABLE tokens ADD COLUMN created INTEGER");
   }
@@ -65,6 +67,20 @@ export class TokenStore {
     this.db.exec("COMMIT");
   }
   /** Listed tokens keep the category they were listed in, so one can move from new to established. */
+  /** Tokens left out for a market cap that can't be trusted, kept for review. Returns the ones not seen before. */
+  flag(rows: { mint: string; symbol: string; reason: string; mcapUsd: number | null; liquidityUsd: number | null }[], now: number): string[] {
+    const seen = new Set((this.db.prepare("SELECT mint FROM flagged").all() as { mint: string }[]).map((r) => r.mint));
+    const put = this.db.prepare(`INSERT INTO flagged VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (mint) DO UPDATE SET
+      symbol = excluded.symbol, reason = excluded.reason, mcap_usd = excluded.mcap_usd, liquidity_usd = excluded.liquidity_usd, last_seen = excluded.last_seen`);
+    for (const r of rows) put.run(r.mint, r.symbol, r.reason, r.mcapUsd, r.liquidityUsd, now, now);
+    return rows.map((r) => r.mint).filter((m) => !seen.has(m));
+  }
+
+  /** Flagged tokens, most recently seen first. */
+  flagged(): { mint: string; symbol: string; reason: string; mcap_usd: number | null; liquidity_usd: number | null; first_seen: number; last_seen: number }[] {
+    return this.db.prepare("SELECT * FROM flagged ORDER BY last_seen DESC, mcap_usd DESC LIMIT 500").all() as never;
+  }
+
   setListed(mints: string[]) {
     this.db.exec("BEGIN; UPDATE tokens SET listed = 0");
     const set = this.db.prepare("UPDATE tokens SET listed = 1 WHERE mint = ?");

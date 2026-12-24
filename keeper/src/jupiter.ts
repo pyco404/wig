@@ -14,6 +14,11 @@ export type JupiterToken = {
   firstPool?: { createdAt: string };
   stats1h?: { buyVolume?: number; sellVolume?: number };
   stats24h?: { buyVolume?: number; sellVolume?: number; priceChange?: number };
+  /** Price × circulating supply. Jupiter leaves it out when it doesn't know the circulating supply. */
+  mcap?: number;
+  fdv?: number;
+  circSupply?: number;
+  audit?: { mintAuthorityDisabled?: boolean };
 };
 
 // Without a key Jupiter allows about one request every two seconds.
