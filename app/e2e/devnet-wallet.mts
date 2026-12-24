@@ -1,5 +1,5 @@
 // The external wallet path on devnet: a throwaway Wallet Standard wallet, registered the way Phantom registers.
-// Needs the app on :3000 and the devnet keeper. FUNDER lends it a little devnet SOL.
+// Needs the app (APP_URL, default :3000) and the devnet keeper. FUNDER lends it a little devnet SOL.
 //   FUNDER=../keys/keeper-keypair.json tsx e2e/devnet-wallet.mts          place a 1h call, writes the wallet to WALLET
 //   WALLET=... tsx e2e/devnet-wallet.mts settled                           once the keeper has settled it
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -71,7 +71,7 @@ async function mine(tries = 5) {
   }
 }
 try {
-  await page.goto("http://localhost:3000");
+  await page.goto(process.env.APP_URL ?? "http://localhost:3000");
   const banner = page.getByRole("complementary", { name: "Sidebar" });
   await banner.getByRole("button", { name: "Sign in" }).click();
   await page.getByRole("button", { name: "Test Wallet" }).click();
