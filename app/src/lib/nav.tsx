@@ -22,3 +22,6 @@ export const NAV: NavItem[] = [
 ];
 /** Opens the token search instead of a page. */
 export const SEARCH = { id: "search", label: "Search", icon: Search } as const;
+
+/** localStorage key for the sidebar, "wide" or "rail". The script in layout.tsx puts it on <html data-sidebar> before the first paint. */
+export const SIDEBAR_KEY = "wig.sidebar";

@@ -102,7 +102,9 @@ async function tablet(width: number, height: number) {
   assert(!clipped, "rail items overlap or run off the screen");
   await walk(page);
   if (height > 520) {
-    await page.getByRole("link", { name: /^Boost pot/ }).hover();
+    // The boost pot only shows on the rail once there's something in it.
+    const pot = page.getByRole("link", { name: /^Boost pot/ });
+    if (await pot.count()) await pot.hover();
     await page.screenshot({ path: `${out}/nav-${width}.png` });
     // Keyboard: a visible focus ring.
     await page.locator("aside a").first().focus();
@@ -112,16 +114,49 @@ async function tablet(width: number, height: number) {
   await page.close();
 }
 
+/** The boost pot, or while it's empty a small note: the sidebar's text below the links. */
+const BOTTOM = /^(Boost pot [\d,.]+ SOL|Boost starts at \$WIG launch) Sign in Collapse$/;
+
+/** 1280 to 1535px: the icon rail with no header, until the user opens the sidebar, which is remembered. */
+async function rail(width: number) {
+  const page = await open(width, 900);
+  const toggle = page.locator("aside").getByRole("button", { name: /sidebar$/ });
+  assert.equal((await box(page, "aside")).width, 72);
+  assert.equal(await page.getByRole("banner").count(), 0);
+  assert.equal(await toggle.getAttribute("aria-label"), "Expand sidebar");
+  assert((await box(page, "main")).x >= 72, "content is beside the rail");
+  await page.screenshot({ path: `${out}/nav-${width}.png` });
+  await walk(page);
+  await toggle.click();
+  assert.equal((await box(page, "aside")).width, 240);
+  await page.reload();
+  assert.equal((await box(page, "aside")).width, 240, "the open sidebar is remembered");
+  // The label follows once the page has loaded; the width is right from the first paint.
+  await page.locator("aside").getByRole("button", { name: "Collapse sidebar" }).waitFor();
+  assert((await box(page, "main")).x >= 240, "content is beside the sidebar");
+  await toggle.click();
+  assert.equal((await box(page, "aside")).width, 72);
+  await page.close();
+}
+
 async function desktop(width: number) {
   const page = await open(width, 900);
   assert.equal((await box(page, "aside")).width, 240);
   assert.equal(await page.getByRole("banner").count(), 0);
   assert((await box(page, "main")).x >= 240, "content is beside the sidebar");
-  await page.getByRole("link", { name: /^Boost pot .* SOL/ }).waitFor({ timeout: 40_000 });
+  await page.locator("aside").getByText(/^(Boost pot .* SOL|Boost starts at \$WIG launch)$/).waitFor({ timeout: 40_000 });
   const text = await page.locator("aside").evaluate((e) => (e as HTMLElement).innerText.split(/\n+/).filter(Boolean));
   assert.equal((await box(page, "aside img")).height, 44);
   assert.deepEqual(text.slice(0, LABELS.length + 1), ["Search", ...LABELS]);
-  assert.match(text.slice(LABELS.length + 1).join(" "), /^Boost pot [\d,.]+ SOL Sign in$/);
+  assert.match(text.slice(LABELS.length + 1).join(" "), BOTTOM);
+  // Folded into the rail and back; the choice outlasts a reload.
+  const toggle = page.locator("aside").getByRole("button", { name: /sidebar$/ });
+  await toggle.click();
+  assert.equal((await box(page, "aside")).width, 72);
+  await page.reload();
+  assert.equal((await box(page, "aside")).width, 72, "the folded rail is remembered");
+  await toggle.click();
+  assert.equal((await box(page, "aside")).width, 240);
   await page.screenshot({ path: `${out}/nav-${width}.png` });
   await walk(page);
   await page.getByRole("button", { name: "Search tokens" }).click();
@@ -132,7 +167,7 @@ async function desktop(width: number) {
 }
 
 try {
-  const checks = [() => phone(390), () => phone(320), () => tablet(768, 1024), () => tablet(1279, 800), () => tablet(844, 390), () => desktop(1280), () => desktop(1600)]
+  const checks = [() => phone(390), () => phone(320), () => tablet(768, 1024), () => tablet(1279, 800), () => tablet(844, 390), () => rail(1280), () => rail(1440), () => desktop(1600)]
     .filter((check) => String(check).includes(process.env.ONLY ?? ""));
   if (process.env.SERIAL) for (const check of checks) await check();
   else await Promise.all(checks.map((check) => check()));

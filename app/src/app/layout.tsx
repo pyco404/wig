@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono, Space_Grotesk } from "next/font/google";
 import type { ReactNode } from "react";
 import { Shell } from "@/components/nav";
+import { SIDEBAR_KEY } from "@/lib/nav";
 import { Providers } from "@/components/providers";
 import "./globals.css";
 
@@ -32,7 +33,12 @@ export const viewport: Viewport = { width: "device-width", initialScale: 1, them
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={`${inter.variable} ${grotesk.variable} ${mono.variable}`}>
+    // data-sidebar is set by the script below before React loads.
+    <html lang="en" className={`${inter.variable} ${grotesk.variable} ${mono.variable}`} suppressHydrationWarning>
+      <head>
+        {/* The saved sidebar width, applied before the first paint so it doesn't jump. */}
+        <script dangerouslySetInnerHTML={{ __html: `try{var s=localStorage.getItem(${JSON.stringify(SIDEBAR_KEY)});if(s==="wide"||s==="rail")document.documentElement.dataset.sidebar=s}catch(e){}` }} />
+      </head>
       <body>
         <Providers>
           <Shell>{children}</Shell>

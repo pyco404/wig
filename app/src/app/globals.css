@@ -19,6 +19,13 @@
 /* Phones held sideways: wide enough for the rail, but short. */
 @custom-variant short (@media (max-height: 520px));
 
+/* The 240px sidebar with labels: from 1536px, unless the user folded it into the rail, or from 768px once they open it.
+   The choice sits on <html data-sidebar>, set before the first paint from localStorage. */
+@custom-variant side {
+  @media (width >= 96rem) { &:where(html:not([data-sidebar="rail"]) *) { @slot; } }
+  @media (width >= 48rem) { &:where(html[data-sidebar="wide"] *) { @slot; } }
+}
+
 @layer base {
   html { color-scheme: dark; font-size: 16px; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   body { @apply bg-bg font-sans text-ink antialiased; }
