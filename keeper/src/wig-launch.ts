@@ -9,8 +9,8 @@
 //   CREATOR=<wig_deployer address> METADATA_URI=https://... pnpm wig:launch  (first buy: DEV_BUY_SOL, default 0.35)
 // Send: the same, with CREATOR_KEYPAIR=<path to wig_deployer's key file> and --send.
 //
-// Metadata is hosted on trywig.fun: `pnpm wig:launch --metadata` writes launch/token/metadata.json and wig.png from the
-// details below, then redeploy trywig.fun. The launch checks the hosted file matches. Alternatively PINATA_JWT uploads
+// Metadata is hosted on trywig.fun: `pnpm wig:launch --metadata` writes app/public/token/metadata.json and wig.png from the
+// details below; pushing publishes them. The launch checks the hosted file matches. Alternatively PINATA_JWT uploads
 // both to IPFS during --send, or METADATA_URI points anywhere else.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
@@ -51,10 +51,10 @@ const metadata = (image: string) => ({
 
 const HOSTED = "https://trywig.fun/token";
 if (process.argv.includes("--metadata")) {
-  mkdirSync("../launch/token", { recursive: true });
-  writeFileSync("../launch/token/wig.png", readFileSync(TOKEN.image));
-  writeFileSync("../launch/token/metadata.json", JSON.stringify(metadata(`${HOSTED}/wig.png`), null, 2) + "\n");
-  console.log(`Wrote launch/token/metadata.json and wig.png. Redeploy trywig.fun to publish them.`);
+  mkdirSync("../app/public/token", { recursive: true });
+  writeFileSync("../app/public/token/wig.png", readFileSync(TOKEN.image));
+  writeFileSync("../app/public/token/metadata.json", JSON.stringify(metadata(`${HOSTED}/wig.png`), null, 2) + "\n");
+  console.log(`Wrote app/public/token/metadata.json and wig.png. Push to publish them on trywig.fun.`);
   process.exit(0);
 }
 

@@ -11,6 +11,6 @@ export function proxy(req: NextRequest) {
 }
 
 export const config = {
-  // Not the page that says so, or the files it needs.
-  matcher: ["/((?!unavailable|_next/|favicon|icon|apple-icon|manifest|brand/|launchpads/).*)"],
+  // Not the page that says so, the files it needs, or $WIG's token metadata.
+  matcher: ["/((?!unavailable|_next/|favicon|icon|apple-icon|manifest|brand/|launchpads/|token/).*)"],
 };
