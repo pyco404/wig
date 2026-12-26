@@ -12,7 +12,8 @@
     "prices": "tsx src/check-prices.ts",
     "typecheck": "tsc -p .",
     "test": "vitest run",
-    "e2e": "tsx e2e/localnet.ts"
+    "e2e": "tsx e2e/localnet.ts",
+    "wig:launch": "tsx src/wig-launch.ts"
   },
   "dependencies": {
     "@coral-xyz/anchor": "0.32.1",
