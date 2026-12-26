@@ -6,13 +6,14 @@
 //
 // Dry run (default): checks the keys and balances, builds the transaction and simulates it on mainnet. Needs no
 // private key besides the mint's, which only proves the address matches. Nothing is sent.
-//   CREATOR=<wig_deployer address> METADATA_URI=https://... pnpm wig:launch  (first buy: DEV_BUY_SOL, default 0.35)
-// Send: the same, with CREATOR_KEYPAIR=<path to wig_deployer's key file> and --send.
+//   CREATOR=<wig_deployer address> METADATA_URI=https://... pnpm wig:launch  (first buy: DEV_BUY_SOL, default 0.3)
+// Send: add --send. It signs with keys/wig-deployer.json, or CREATOR_KEYPAIR=<key file>, or else asks for
+// wig_deployer's private key at a hidden prompt (a wallet app's export works).
 //
 // Metadata is hosted on trywig.fun: `pnpm wig:launch --metadata` writes app/public/token/metadata.json and wig.png from the
 // details below; pushing publishes them. The launch checks the hosted file matches. Alternatively PINATA_JWT uploads
 // both to IPFS during --send, or METADATA_URI points anywhere else.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
 import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey, VersionedTransaction } from "@solana/web3.js";
 
@@ -22,6 +23,46 @@ const env = (name: string, fallback?: string) => {
   return v;
 };
 const loadKey = (path: string) => Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(path, "utf8"))));
+
+const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+const fromBase58 = (text: string) => {
+  let n = 0n;
+  for (const ch of text) {
+    const v = B58.indexOf(ch);
+    if (v < 0) throw new Error("That isn't a private key: it has characters a Solana key never has.");
+    n = n * 58n + BigInt(v);
+  }
+  const bytes: number[] = [];
+  for (; n > 0n; n >>= 8n) bytes.unshift(Number(n & 255n));
+  for (const ch of text) { if (ch !== "1") break; bytes.unshift(0); }
+  return Uint8Array.from(bytes);
+};
+
+/** Reads a private key typed or pasted at a hidden prompt: a wallet app's export, or a key file's [..] list. Kept in memory only. */
+const promptKey = (question: string) => new Promise<Keypair>((resolve, reject) => {
+  const stdin = process.stdin;
+  if (!stdin.isTTY) return reject(new Error("Run this in a terminal to type the key, or set CREATOR_KEYPAIR to a key file."));
+  stdin.setRawMode(true); stdin.resume(); stdin.setEncoding("utf8");
+  process.stdout.write(question);
+  let typed = "";
+  const done = () => { stdin.setRawMode(false); stdin.pause(); stdin.off("data", onData); process.stdout.write("\n"); };
+  const onData = (chunk: string) => {
+    for (const c of chunk) {
+      if (c === "\u0003") { done(); process.exit(130); }
+      if (c === "\r" || c === "\n") {
+        done();
+        const t = typed.trim();
+        typed = "";
+        try { resolve(Keypair.fromSecretKey(t.startsWith("[") ? Uint8Array.from(JSON.parse(t)) : fromBase58(t))); }
+        catch (e) { reject(new Error(`That key didn't load: ${(e as Error).message}`)); }
+        return;
+      }
+      if (c === "\u007f" || c === "\b") typed = typed.slice(0, -1);
+      else typed += c;
+    }
+  };
+  stdin.on("data", onData);
+});
 
 const MINT_ADDRESS = "FAySk6a9X4EryohbX3ZMGhmMeWsBKnrzQnqGXTpgWig";
 const TOKEN = {
@@ -61,10 +102,16 @@ if (process.argv.includes("--metadata")) {
 // The mint key must be ours and unused.
 const mint = loadKey(process.env.MINT_KEYPAIR ?? "../keys/wig-mint.json");
 if (mint.publicKey.toBase58() !== MINT_ADDRESS) throw new Error(`The mint key is for ${mint.publicKey.toBase58()}, not ${MINT_ADDRESS}.`);
-const creator = send ? loadKey(env("CREATOR_KEYPAIR")) : null;
+const WIG_DEPLOYER = "Fu6tMic1ZJ5edfpwLcQNsYdu5B8ua4rgGfjRVyogCYG1";
+const creator = !send ? null
+  : process.env.CREATOR_KEYPAIR ? loadKey(process.env.CREATOR_KEYPAIR)
+  : existsSync("../keys/wig-deployer.json") ? loadKey("../keys/wig-deployer.json")
+  : await promptKey("Paste wig_deployer's private key (hidden, kept in memory only), then press Enter: ");
+if (creator && creator.publicKey.toBase58() !== WIG_DEPLOYER && process.env.CREATOR !== creator.publicKey.toBase58())
+  throw new Error(`That key is for ${creator.publicKey.toBase58()}, not wig_deployer ${WIG_DEPLOYER}. Nothing was sent.`);
 const creatorAddress = new PublicKey(creator?.publicKey.toBase58() ?? env("CREATOR"));
 if (process.env.CREATOR && creator && process.env.CREATOR !== creator.publicKey.toBase58()) throw new Error("CREATOR doesn't match CREATOR_KEYPAIR.");
-const devBuy = Number(env("DEV_BUY_SOL", "0.35"));
+const devBuy = Number(env("DEV_BUY_SOL", "0.3"));
 if (!(devBuy >= 0 && devBuy <= 10)) throw new Error("DEV_BUY_SOL must be between 0 and 10.");
 
 const connection = new Connection(env("MAINNET_RPC_URL"), "confirmed");
@@ -98,15 +145,25 @@ if (!jwt) {
 }
 
 // Only public details go to PumpPortal.
-const res = await fetch("https://pumpportal.fun/api/trade-local", {
-  method: "POST", headers: { "Content-Type": "application/json" },
-  body: JSON.stringify({
-    publicKey: creatorAddress.toBase58(), action: "create",
-    tokenMetadata: { name: TOKEN.name, symbol: TOKEN.symbol, uri },
-    mint: MINT_ADDRESS, denominatedInSol: "true", amount: devBuy,
-    slippage: Number(process.env.SLIPPAGE ?? 10), priorityFee: Number(process.env.PRIORITY_FEE ?? 0.0005), pool: "pump",
-  }),
+// Building the transaction sends nothing, so a slow connection to PumpPortal is simply retried.
+const build = async () => {
+  for (let i = 1; ; i++) {
+    try {
+      return await fetch("https://pumpportal.fun/api/trade-local", { method: "POST", headers: { "Content-Type": "application/json" }, body, signal: AbortSignal.timeout(30_000) });
+    } catch (e) {
+      if (i === 8) throw e;
+      console.log(`PumpPortal didn't answer (${(e as Error).message}), trying again (${i}/7)…`);
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+  }
+};
+const body = JSON.stringify({
+  publicKey: creatorAddress.toBase58(), action: "create",
+  tokenMetadata: { name: TOKEN.name, symbol: TOKEN.symbol, uri },
+  mint: MINT_ADDRESS, denominatedInSol: "true", amount: devBuy,
+  slippage: Number(process.env.SLIPPAGE ?? 10), priorityFee: Number(process.env.PRIORITY_FEE ?? 0.0005), pool: "pump",
 });
+const res = await build();
 if (!res.ok) throw new Error(`PumpPortal: ${res.status} ${await res.text()}`);
 const tx = VersionedTransaction.deserialize(new Uint8Array(await res.arrayBuffer()));
 
@@ -131,15 +188,23 @@ const rl = createInterface({ input: process.stdin, output: process.stdout });
 const answer = await rl.question(`\nCreate $${TOKEN.symbol} on mainnet and spend ${devBuy} SOL on the first buy? Type "launch": `);
 rl.close();
 if (answer.trim() !== "launch") { console.log("Not sent."); process.exit(0); }
+// PumpPortal's blockhash is minutes old by now: stamp a fresh one from our own RPC, then sign.
+const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
+tx.message.recentBlockhash = blockhash;
 tx.sign([mint, creator!]);
-const signature = await connection.sendTransaction(tx, { maxRetries: 5 });
-console.log(`Sent: ${signature}`);
-for (let i = 0; ; i++) {
+const raw = tx.serialize();
+const signature = await connection.sendRawTransaction(raw, { maxRetries: 0, preflightCommitment: "confirmed" });
+console.log(`Sent: ${signature}\nhttps://solscan.io/tx/${signature}`);
+// Resend the same signed bytes until it lands or its blockhash expires; it can only ever land once.
+for (;;) {
   const { value } = await connection.getSignatureStatuses([signature], { searchTransactionHistory: true });
   const status = value[0];
-  if (status?.err) throw new Error(`Failed on-chain: ${JSON.stringify(status.err)}`);
+  if (status?.err) throw new Error(`Failed on-chain: ${JSON.stringify(status.err)}. The fees for the attempt were spent; nothing else was.`);
   if (status?.confirmationStatus === "confirmed" || status?.confirmationStatus === "finalized") break;
-  if (i === 60) throw new Error(`Not confirmed after 2 minutes. Check https://solscan.io/tx/${signature} before trying again.`);
+  if ((await connection.getBlockHeight("confirmed")) > lastValidBlockHeight) {
+    throw new Error("Expired without landing, so nothing was spent. It's safe to run the same command again.");
+  }
+  await connection.sendRawTransaction(raw, { skipPreflight: true, maxRetries: 0 }).catch(() => {});
   await new Promise((r) => setTimeout(r, 2000));
 }
 console.log(`$${TOKEN.symbol} is live: https://pump.fun/coin/${MINT_ADDRESS}\nhttps://solscan.io/tx/${signature}`);
