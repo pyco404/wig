@@ -27,7 +27,7 @@ export const metadata: Metadata = {
     apple: { url: "/brand/apple-touch-icon.png?v=3", sizes: "180x180" },
   },
   openGraph: { title, description, siteName: "wig.fun", type: "website", images: [image] },
-  twitter: { card: "summary_large_image", title, description, images: [image] },
+  twitter: { card: "summary_large_image", site: "@trywigdotfun", creator: "@trywigdotfun", title, description, images: [image] },
 };
 export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#0E0F12", viewportFit: "cover" };
 
